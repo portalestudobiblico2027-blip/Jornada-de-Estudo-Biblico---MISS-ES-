@@ -1,0 +1,746 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil privado do aluno ou membro autenticado, isolado por PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "church": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 30
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "createdAt", "updatedAt"]
+    },
+    "UserRole": {
+      "title": "UserRole",
+      "description": "Papel RBAC confiável atribuído somente pelo administrador.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["administrador", "instrutor", "aluno"]
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "role", "updatedBy", "updatedAt"]
+    },
+    "Course": {
+      "title": "Course",
+      "description": "Curso bíblico ou teológico do catálogo público da Jornada 2027.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 140
+        },
+        "subtitle": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "description": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 2000
+        },
+        "level": {
+          "type": "string",
+          "enum": ["Básico", "Intermediário", "Avançado"]
+        },
+        "durationMonths": {
+          "type": "number"
+        },
+        "capacity": {
+          "type": "number"
+        },
+        "enrolledCount": {
+          "type": "number"
+        },
+        "instructor": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "objectives": {
+          "type": "array"
+        },
+        "modules": {
+          "type": "array"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Aberto", "Lotado", "Encerrado"]
+        },
+        "startDate": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "order": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "title",
+        "description",
+        "level",
+        "durationMonths",
+        "capacity",
+        "enrolledCount",
+        "instructor",
+        "objectives",
+        "modules",
+        "status",
+        "startDate",
+        "order",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Registration": {
+      "title": "Registration",
+      "description": "Inscrição de aluno em curso com aceite LGPD (contém PII).",
+      "type": "object",
+      "properties": {
+        "protocol": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 32,
+          "pattern": "^[A-Z0-9\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "courseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "courseTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "fullName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 30
+        },
+        "church": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "lgpdAccepted": {
+          "type": "boolean"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Confirmada", "Pendente", "Cancelada"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "protocol",
+        "userId",
+        "courseId",
+        "courseTitle",
+        "fullName",
+        "email",
+        "phone",
+        "lgpdAccepted",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Announcement": {
+      "title": "Announcement",
+      "description": "Comunicado publicado no mural virtual da coordenação.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 140
+        },
+        "body": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 3000
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Aviso Geral", "Calendário", "Material Novo", "Avaliação"]
+        },
+        "authorName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "authorId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "dateLabel": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 40
+        },
+        "viewsCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "title",
+        "body",
+        "category",
+        "authorName",
+        "authorId",
+        "pinned",
+        "dateLabel",
+        "viewsCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Material": {
+      "title": "Material",
+      "description": "Material em PDF da biblioteca de estudos organizado por curso e módulo.",
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "courseTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "moduleNumber": {
+          "type": "number"
+        },
+        "moduleTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 160
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "pages": {
+          "type": "number"
+        },
+        "fileSizeLabel": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 30
+        },
+        "pdfUrl": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "studyContent": {
+          "type": "string",
+          "maxLength": 15000
+        },
+        "scriptureRef": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "downloadsCount": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "courseId",
+        "courseTitle",
+        "moduleNumber",
+        "moduleTitle",
+        "title",
+        "pages",
+        "fileSizeLabel",
+        "downloadsCount",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Doubt": {
+      "title": "Doubt",
+      "description": "Dúvida enviada pelo aluno ao instrutor ou coordenação.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "courseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "courseTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "moduleRef": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 140
+        },
+        "question": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 2000
+        },
+        "status": {
+          "type": "string",
+          "enum": ["Pendente", "Em análise", "Respondida"]
+        },
+        "answer": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "answeredBy": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "answeredAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "userId",
+        "studentName",
+        "courseId",
+        "courseTitle",
+        "subject",
+        "question",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Quiz": {
+      "title": "Quiz",
+      "description": "Questionário bíblico por módulo com pontuação e justificativas.",
+      "type": "object",
+      "properties": {
+        "courseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "courseTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "moduleNumber": {
+          "type": "number"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 140
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 800
+        },
+        "passingScore": {
+          "type": "number"
+        },
+        "questions": {
+          "type": "array"
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "courseId",
+        "courseTitle",
+        "moduleNumber",
+        "title",
+        "passingScore",
+        "questions",
+        "active",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "QuizAttempt": {
+      "title": "QuizAttempt",
+      "description": "Registro histórico de tentativa de teste realizada pelo aluno.",
+      "type": "object",
+      "properties": {
+        "quizId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "quizTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "courseId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "courseTitle": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 140
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "studentName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "score": {
+          "type": "number"
+        },
+        "correctCount": {
+          "type": "number"
+        },
+        "totalQuestions": {
+          "type": "number"
+        },
+        "passed": {
+          "type": "boolean"
+        },
+        "answers": {
+          "type": "array"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "quizId",
+        "quizTitle",
+        "courseId",
+        "courseTitle",
+        "userId",
+        "studentName",
+        "score",
+        "correctCount",
+        "totalQuestions",
+        "passed",
+        "answers",
+        "createdAt"
+      ]
+    },
+    "PortalMeta": {
+      "title": "PortalMeta",
+      "description": "Controle interno de inicialização de grade oficial.",
+      "type": "object",
+      "properties": {
+        "seeded": {
+          "type": "boolean"
+        },
+        "seededBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["seeded", "seededBy", "updatedAt"]
+    },
+    "SiteConfig": {
+      "title": "SiteConfig",
+      "description": "Conteúdo editável, calendário, FAQ e formatação de texto da página ONE PAGE.",
+      "type": "object",
+      "properties": {
+        "version": {
+          "type": "number"
+        },
+        "payloadJson": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 450000
+        },
+        "updatedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "updatedByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["version", "payloadJson", "updatedBy", "updatedByName", "updatedAt"]
+    },
+    "BackupSnapshot": {
+      "title": "BackupSnapshot",
+      "description": "Cópia de segurança automática ou manual do portal e da estrutura da página.",
+      "type": "object",
+      "properties": {
+        "label": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "kind": {
+          "type": "string",
+          "enum": ["auto", "manual"]
+        },
+        "snapshotJson": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 750000
+        },
+        "summary": {
+          "type": "object"
+        },
+        "createdBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        },
+        "createdByName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "createdAtIso": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 60
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "label",
+        "kind",
+        "snapshotJson",
+        "summary",
+        "createdBy",
+        "createdByName",
+        "createdAtIso",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "UserProfile" },
+      "description": "Perfis privados dos usuários autenticados."
+    },
+    "/roles/{userId}": {
+      "schema": { "$ref": "UserRole" },
+      "description": "Controle de papéis RBAC (administrador, instrutor, aluno)."
+    },
+    "/courses/{courseId}": {
+      "schema": { "$ref": "Course" },
+      "description": "Catálogo público de cursos bíblicos e teológicos."
+    },
+    "/registrations/{registrationId}": {
+      "schema": { "$ref": "Registration" },
+      "description": "Inscrições de alunos nos cursos com aceite LGPD."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "Announcement" },
+      "description": "Avisos e comunicados do mural virtual."
+    },
+    "/materials/{materialId}": {
+      "schema": { "$ref": "Material" },
+      "description": "Biblioteca de materiais de estudo em PDF por curso e módulo."
+    },
+    "/doubts/{doubtId}": {
+      "schema": { "$ref": "Doubt" },
+      "description": "Dúvidas enviadas pelos alunos com status e resposta da equipe."
+    },
+    "/quizzes/{quizId}": {
+      "schema": { "$ref": "Quiz" },
+      "description": "Questionários e avaliações bíblicas por módulo."
+    },
+    "/quizAttempts/{attemptId}": {
+      "schema": { "$ref": "QuizAttempt" },
+      "description": "Histórico imutável de tentativas de avaliações dos alunos."
+    },
+    "/meta/{docId}": {
+      "schema": { "$ref": "PortalMeta" },
+      "description": "Documento sentinela para inicialização única da grade oficial."
+    },
+    "/siteConfig/{docId}": {
+      "schema": { "$ref": "SiteConfig" },
+      "description": "Configuração pública editável da página ONE PAGE e estilos de alinhamento/negrito."
+    },
+    "/backups/{backupId}": {
+      "schema": { "$ref": "BackupSnapshot" },
+      "description": "Snapshots de backup em tempo real e manuais restritos à equipe."
+    }
+  }
+}

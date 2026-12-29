@@ -1,0 +1,6 @@
+{
+  "name": "1ª Jornada de Estudo Bíblico 2027",
+  "description": "Portal oficial de formação bíblica e teológica do Departamento de Missões — idealização e ministração do Pr. Alan Brito.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

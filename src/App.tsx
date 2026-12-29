@@ -1,0 +1,905 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { onAuthStateChanged, type User } from 'firebase/auth';
+import {
+  collection,
+  doc,
+  getDoc,
+  getDocs,
+  increment,
+  limit,
+  orderBy,
+  query,
+  serverTimestamp,
+  setDoc,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import { CheckCircle2, AlertCircle, X } from 'lucide-react';
+import {
+  auth,
+  BOOTSTRAPPED_ADMIN_EMAIL,
+  clampStr,
+  db,
+  formatFriendlyFirestoreError,
+  handleFirestoreError,
+  signInWithGoogle,
+  signOutUser,
+} from './lib/firebase';
+import {
+  buildBackupPayload,
+  deleteCloudBackupSnapshot,
+  deleteLocalBackupSnapshot,
+  loadCloudBackups,
+  loadLocalBackups,
+  loadLocalSiteConfig,
+  loadSiteConfigFromFirestore,
+  normalizeHeroTitleOrdinal,
+  persistLocalSiteConfigExact,
+  saveCloudBackupSnapshot,
+  saveLocalBackupSnapshot,
+  saveLocalSiteConfig,
+  saveSiteConfigToFirestore,
+} from './lib/siteConfig';
+import {
+  DEMO_ANNOUNCEMENTS,
+  DEMO_ATTEMPTS,
+  DEMO_COURSES,
+  DEMO_DOUBTS,
+  DEMO_MATERIALS,
+  DEMO_QUIZZES,
+  DEMO_REGISTRATIONS,
+} from './lib/demoData';
+import {
+  OperationType,
+  type Announcement,
+  type BackupPayload,
+  type BackupSnapshotRecord,
+  type Course,
+  type Doubt,
+  type Quiz,
+  type QuizAttempt,
+  type Registration,
+  type SiteConfig,
+  type StudyMaterial,
+  type UserProfile,
+  type UserRoleRecord,
+  type UserRoleType,
+} from './types';
+import { ErrorBoundary } from './components/ErrorBoundary';
+import { Header, type ActiveView } from './components/Header';
+import { Footer } from './components/Footer';
+import { LgpdModal } from './components/LgpdModal';
+import { PublicPortal } from './components/PublicPortal';
+import { StudentArea } from './components/StudentArea';
+import { AdminPanel } from './components/AdminPanel';
+import { AdminAccessModal } from './components/AdminAccessModal';
+
+interface ToastState {
+  message: string;
+  tone: 'success' | 'error';
+}
+
+function PortalShell() {
+  const [activeView, setActiveView] = useState<ActiveView>('public');
+  const [lgpdOpen, setLgpdOpen] = useState(false);
+  const [toast, setToast] = useState<ToastState | null>(null);
+
+  // Auth state
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<User | null>(null);
+  const [role, setRole] = useState<UserRoleType>('aluno');
+
+  // Data state
+  const [loadingPublic, setLoadingPublic] = useState(true);
+  const [courses, setCourses] = useState<Course[]>([]);
+  const [announcements, setAnnouncements] = useState<Announcement[]>([]);
+  const [selectedCourseId, setSelectedCourseId] = useState('');
+
+  // Authenticated state
+  const [materials, setMaterials] = useState<StudyMaterial[]>([]);
+  const [myRegistrations, setMyRegistrations] = useState<Registration[]>([]);
+  const [myDoubts, setMyDoubts] = useState<Doubt[]>([]);
+  const [activeQuizzes, setActiveQuizzes] = useState<Quiz[]>([]);
+  const [myAttempts, setMyAttempts] = useState<QuizAttempt[]>([]);
+
+  // Admin password gate state (kept strictly in memory — locks on refresh or SAIR)
+  const [adminUnlocked, setAdminUnlocked] = useState(false);
+  const [adminGateOpen, setAdminGateOpen] = useState(false);
+
+  // Editable ONE PAGE structure & real-time backup state
+  const [siteConfig, setSiteConfig] = useState<SiteConfig>(() =>
+    loadLocalSiteConfig()
+  );
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+  const hasUnsavedChangesRef = useRef(false);
+  useEffect(() => {
+    hasUnsavedChangesRef.current = hasUnsavedChanges;
+  }, [hasUnsavedChanges]);
+  const [savingAll, setSavingAll] = useState(false);
+  const [lastSavedAtIso, setLastSavedAtIso] = useState<string | null>(null);
+  const [lastAutoBackupAtIso, setLastAutoBackupAtIso] = useState<string | null>(
+    null
+  );
+  const [localBackups, setLocalBackups] = useState<BackupSnapshotRecord[]>(() =>
+    loadLocalBackups()
+  );
+  const [cloudBackups, setCloudBackups] = useState<BackupSnapshotRecord[]>([]);
+
+  // Staff/Admin state
+  const [allRegistrations, setAllRegistrations] = useState<Registration[]>([]);
+  const [allDoubts, setAllDoubts] = useState<Doubt[]>([]);
+  const [allQuizzes, setAllQuizzes] = useState<Quiz[]>([]);
+  const [allAttempts, setAllAttempts] = useState<QuizAttempt[]>([]);
+  const [usersList, setUsersList] = useState<UserProfile[]>([]);
+  const [rolesList, setRolesList] = useState<UserRoleRecord[]>([]);
+
+  const isAdmin =
+    Boolean(user?.emailVerified) &&
+    (user?.email === BOOTSTRAPPED_ADMIN_EMAIL || role === 'administrador');
+  const isStaff = isAdmin || (Boolean(user?.emailVerified) && role === 'instrutor');
+
+  // Effective datasets: real Firestore records always take priority; simulated data fills empty modules for full evaluation
+  const effectiveCourses = courses.length > 0 ? courses : DEMO_COURSES;
+  const effectiveAnnouncements =
+    announcements.length > 0 ? announcements : DEMO_ANNOUNCEMENTS;
+  const effectiveMaterials = materials.length > 0 ? materials : DEMO_MATERIALS;
+  const effectiveActiveQuizzes =
+    activeQuizzes.length > 0 ? activeQuizzes : DEMO_QUIZZES;
+  const effectiveAdminQuizzes = allQuizzes.length > 0 ? allQuizzes : DEMO_QUIZZES;
+  const effectivePublicDoubts =
+    allDoubts.length > 0
+      ? allDoubts
+      : myDoubts.length > 0
+      ? myDoubts
+      : DEMO_DOUBTS;
+  const effectiveStudentDoubts = myDoubts.length > 0 ? myDoubts : DEMO_DOUBTS;
+  const effectiveAdminDoubts = allDoubts.length > 0 ? allDoubts : DEMO_DOUBTS;
+  const effectiveAdminRegistrations =
+    allRegistrations.length > 0 ? allRegistrations : DEMO_REGISTRATIONS;
+  const effectiveAdminAttempts =
+    allAttempts.length > 0 ? allAttempts : DEMO_ATTEMPTS;
+  const resolvedSelectedCourseId =
+    selectedCourseId && effectiveCourses.some((c) => c.id === selectedCourseId)
+      ? selectedCourseId
+      : effectiveCourses.find((c) => c.status === 'Aberto')?.id ||
+        effectiveCourses[0]?.id ||
+        '';
+
+  const notify = useCallback(
+    (message: string, tone: 'success' | 'error' = 'success') => {
+      setToast({ message, tone });
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!toast) return;
+    const t = setTimeout(() => setToast(null), 5000);
+    return () => clearTimeout(t);
+  }, [toast]);
+
+  // ─── Public Catalog & Mural loader ───
+  const loadPublicData = useCallback(async () => {
+    setLoadingPublic(true);
+    try {
+      const [coursesSnap, annSnap, remoteConfig] = await Promise.all([
+        getDocs(query(collection(db, 'courses'), orderBy('order', 'asc'), limit(50))),
+        getDocs(query(collection(db, 'announcements'), limit(50))),
+        loadSiteConfigFromFirestore(),
+      ]);
+      const loadedCourses = coursesSnap.docs.map(
+        (d) => ({ id: d.id, ...(d.data() as Omit<Course, 'id'>) })
+      );
+      setCourses(loadedCourses);
+      setSelectedCourseId((prev) =>
+        prev && loadedCourses.some((c) => c.id === prev)
+          ? prev
+          : loadedCourses[0]?.id || ''
+      );
+
+      const loadedAnns = annSnap.docs.map(
+        (d) => ({ id: d.id, ...(d.data() as Omit<Announcement, 'id'>) })
+      );
+      setAnnouncements(loadedAnns);
+
+      if (remoteConfig && !hasUnsavedChangesRef.current) {
+        setSiteConfig((prev) => {
+          const prevTime = prev.updatedAtIso ? Date.parse(prev.updatedAtIso) : 0;
+          const remoteTime = remoteConfig.updatedAtIso
+            ? Date.parse(remoteConfig.updatedAtIso)
+            : 0;
+          if (remoteTime > prevTime) {
+            persistLocalSiteConfigExact(remoteConfig);
+            return remoteConfig;
+          }
+          return prev;
+        });
+      }
+    } catch (err) {
+      console.error('Erro ao carregar dados públicos:', err);
+    } finally {
+      setLoadingPublic(false);
+    }
+  }, []);
+
+  // ─── Sync authenticated profile + resolve trusted role ───
+  const resolveRoleAndProfile = useCallback(async (u: User): Promise<UserRoleType> => {
+    if (u.emailVerified) {
+      const userRef = doc(db, 'users', u.uid);
+      try {
+        const snap = await getDoc(userRef);
+        if (!snap.exists()) {
+          await setDoc(userRef, {
+            uid: u.uid,
+            displayName: clampStr(u.displayName || u.email || 'Aluno', 120),
+            email: clampStr(u.email || '', 160),
+            ...(u.photoURL ? { photoURL: clampStr(u.photoURL, 500) } : {}),
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        } else {
+          await updateDoc(userRef, {
+            displayName: clampStr(u.displayName || snap.data().displayName || 'Aluno', 120),
+            ...(u.photoURL ? { photoURL: clampStr(u.photoURL, 500) } : {}),
+            updatedAt: serverTimestamp(),
+          });
+        }
+      } catch (err) {
+        console.error('Falha ao sincronizar perfil:', err);
+      }
+    }
+
+    if (u.emailVerified && u.email === BOOTSTRAPPED_ADMIN_EMAIL) {
+      return 'administrador';
+    }
+
+    try {
+      const roleSnap = await getDoc(doc(db, 'roles', u.uid));
+      if (roleSnap.exists()) {
+        const r = roleSnap.data().role;
+        if (r === 'administrador' || r === 'instrutor' || r === 'aluno') {
+          return r;
+        }
+      }
+    } catch {
+      // Default to student role
+    }
+    return 'aluno';
+  }, []);
+
+  // ─── Load scoped student data (rule-enforced userId filter!) ───
+  const loadStudentData = useCallback(async (u: User) => {
+    try {
+      const [matSnap, regSnap, doubtSnap, quizSnap, attemptSnap] =
+        await Promise.all([
+          getDocs(query(collection(db, 'materials'), limit(100))),
+          getDocs(
+            query(
+              collection(db, 'registrations'),
+              where('userId', '==', u.uid),
+              limit(50)
+            )
+          ),
+          getDocs(
+            query(
+              collection(db, 'doubts'),
+              where('userId', '==', u.uid),
+              limit(100)
+            )
+          ),
+          getDocs(
+            query(
+              collection(db, 'quizzes'),
+              where('active', '==', true),
+              limit(50)
+            )
+          ),
+          getDocs(
+            query(
+              collection(db, 'quizAttempts'),
+              where('userId', '==', u.uid),
+              limit(100)
+            )
+          ),
+        ]);
+
+      setMaterials(
+        matSnap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<StudyMaterial, 'id'>),
+        }))
+      );
+      setMyRegistrations(
+        regSnap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<Registration, 'id'>),
+        }))
+      );
+      setMyDoubts(
+        doubtSnap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<Doubt, 'id'>),
+        }))
+      );
+      setActiveQuizzes(
+        quizSnap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<Quiz, 'id'>),
+        }))
+      );
+      setMyAttempts(
+        attemptSnap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<QuizAttempt, 'id'>),
+        }))
+      );
+    } catch (err) {
+      try {
+        handleFirestoreError(err, OperationType.LIST, 'student-collections');
+      } catch {
+        notify(formatFriendlyFirestoreError(err), 'error');
+      }
+    }
+  }, [notify]);
+
+  // ─── Load staff/admin data ───
+  const loadStaffData = useCallback(async (adminFlag: boolean) => {
+    try {
+      const baseCalls = [
+        getDocs(query(collection(db, 'registrations'), limit(200))),
+        getDocs(query(collection(db, 'doubts'), limit(200))),
+        getDocs(query(collection(db, 'quizzes'), limit(100))),
+        getDocs(query(collection(db, 'quizAttempts'), limit(200))),
+      ] as const;
+
+      const [regSnap, doubtSnap, quizSnap, attemptSnap, remoteBackups] =
+        await Promise.all([...baseCalls, loadCloudBackups()]);
+
+      setAllRegistrations(
+        regSnap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<Registration, 'id'>),
+        }))
+      );
+      setAllDoubts(
+        doubtSnap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<Doubt, 'id'>),
+        }))
+      );
+      setAllQuizzes(
+        quizSnap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<Quiz, 'id'>),
+        }))
+      );
+      setAllAttempts(
+        attemptSnap.docs.map((d) => ({
+          id: d.id,
+          ...(d.data() as Omit<QuizAttempt, 'id'>),
+        }))
+      );
+      setCloudBackups(remoteBackups);
+
+      if (adminFlag) {
+        const [uSnap, rSnap] = await Promise.all([
+          getDocs(query(collection(db, 'users'), limit(200))),
+          getDocs(query(collection(db, 'roles'), limit(200))),
+        ]);
+        setUsersList(uSnap.docs.map((d) => d.data() as UserProfile));
+        setRolesList(rSnap.docs.map((d) => d.data() as UserRoleRecord));
+      }
+    } catch (err) {
+      console.error('Erro ao carregar dados administrativos:', err);
+    }
+  }, []);
+
+  const refreshAll = useCallback(async () => {
+    await loadPublicData();
+    if (user) {
+      await loadStudentData(user);
+      if (isStaff) {
+        await loadStaffData(isAdmin);
+      }
+    }
+  }, [loadPublicData, loadStudentData, loadStaffData, user, isStaff, isAdmin]);
+
+  useEffect(() => {
+    void loadPublicData();
+  }, [loadPublicData]);
+
+  useEffect(() => {
+    const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
+      setUser(currentUser);
+      setAuthReady(true);
+
+      if (!currentUser) {
+        setRole('aluno');
+        setMaterials([]);
+        setMyRegistrations([]);
+        setMyDoubts([]);
+        setActiveQuizzes([]);
+        setMyAttempts([]);
+        setAllRegistrations([]);
+        setAllDoubts([]);
+        setAllQuizzes([]);
+        setAllAttempts([]);
+        setUsersList([]);
+        setRolesList([]);
+        return;
+      }
+
+      void (async () => {
+        const resolvedRole = await resolveRoleAndProfile(currentUser);
+        setRole(resolvedRole);
+        await loadStudentData(currentUser);
+        const adminNow =
+          currentUser.emailVerified &&
+          (currentUser.email === BOOTSTRAPPED_ADMIN_EMAIL ||
+            resolvedRole === 'administrador');
+        const staffNow =
+          adminNow ||
+          (currentUser.emailVerified && resolvedRole === 'instrutor');
+        if (staffNow) {
+          await loadStaffData(adminNow);
+        }
+      })();
+    });
+
+    return unsubscribe;
+  }, [resolveRoleAndProfile, loadStudentData, loadStaffData]);
+
+  const handleSignIn = async () => {
+    try {
+      await signInWithGoogle();
+      notify('Sessão iniciada com sucesso.', 'success');
+    } catch (err) {
+      notify(formatFriendlyFirestoreError(err), 'error');
+    }
+  };
+
+  const handleSignOut = async () => {
+    try {
+      await signOutUser();
+      setActiveView('public');
+      notify('Você saiu da sua conta com segurança.', 'success');
+    } catch {
+      notify('Não foi possível encerrar a sessão agora.', 'error');
+    }
+  };
+
+  const handleJumpSection = (sectionId: string) => {
+    const scrollNow = () => {
+      if (sectionId === 'topo') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      const el = document.getElementById(sectionId);
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    };
+
+    if (activeView !== 'public') {
+      setActiveView('public');
+      setTimeout(scrollNow, 60);
+    } else {
+      scrollNow();
+    }
+  };
+
+  const handleAnnouncementViewed = async (id: string) => {
+    if (!user?.emailVerified) return;
+    try {
+      await updateDoc(doc(db, 'announcements', id), {
+        viewsCount: increment(1),
+      });
+      setAnnouncements((prev) =>
+        prev.map((a) =>
+          a.id === id ? { ...a, viewsCount: (a.viewsCount || 0) + 1 } : a
+        )
+      );
+    } catch {
+      // Non-critical counter update
+    }
+  };
+
+  // Real-time automatic backup mirror (debounced to protect Firestore write quota)
+  useEffect(() => {
+    if (!hasUnsavedChanges) return;
+    const timer = setTimeout(() => {
+      const stamped = saveLocalSiteConfig(siteConfig);
+      const { payload, summary } = buildBackupPayload({
+        siteConfig: stamped,
+        courses: effectiveCourses,
+        announcements: effectiveAnnouncements,
+        materials: effectiveMaterials,
+        quizzes: effectiveAdminQuizzes,
+        registrationsCount: effectiveAdminRegistrations.length,
+        doubtsCount: effectiveAdminDoubts.length,
+      });
+      const nowIso = new Date().toISOString();
+      const autoSnap: BackupSnapshotRecord = {
+        id: 'latest-auto',
+        label: 'Salvamento automático em tempo real',
+        kind: 'auto',
+        createdAtIso: nowIso,
+        createdByName: user?.displayName || 'Administrador',
+        source: 'local',
+        summary,
+        payload,
+      };
+      setLocalBackups(saveLocalBackupSnapshot(autoSnap));
+      setLastAutoBackupAtIso(nowIso);
+    }, 1500);
+    return () => clearTimeout(timer);
+  }, [
+    hasUnsavedChanges,
+    siteConfig,
+    effectiveCourses,
+    effectiveAnnouncements,
+    effectiveMaterials,
+    effectiveAdminQuizzes,
+    effectiveAdminRegistrations.length,
+    effectiveAdminDoubts.length,
+    user?.displayName,
+  ]);
+
+  const handleSiteConfigChange = (next: SiteConfig) => {
+    const stamped: SiteConfig = {
+      ...next,
+      hero: {
+        ...next.hero,
+        title: normalizeHeroTitleOrdinal(next.hero.title),
+      },
+      updatedAtIso: new Date().toISOString(),
+    };
+    setSiteConfig(stamped);
+    setHasUnsavedChanges(true);
+  };
+
+  const handleSaveAll = async () => {
+    setSavingAll(true);
+    try {
+      const stamped = saveLocalSiteConfig(siteConfig);
+      setSiteConfig(stamped);
+      const { payload, summary } = buildBackupPayload({
+        siteConfig: stamped,
+        courses: effectiveCourses,
+        announcements: effectiveAnnouncements,
+        materials: effectiveMaterials,
+        quizzes: effectiveAdminQuizzes,
+        registrationsCount: effectiveAdminRegistrations.length,
+        doubtsCount: effectiveAdminDoubts.length,
+      });
+      const nowIso = new Date().toISOString();
+      const autoSnap: BackupSnapshotRecord = {
+        id: 'latest-auto',
+        label: 'Salvamento automático em tempo real',
+        kind: 'auto',
+        createdAtIso: nowIso,
+        createdByName: user?.displayName || 'Administrador',
+        source: 'local',
+        summary,
+        payload,
+      };
+      setLocalBackups(saveLocalBackupSnapshot(autoSnap));
+      setLastAutoBackupAtIso(nowIso);
+
+      if (user && isStaff) {
+        await saveSiteConfigToFirestore(
+          stamped,
+          user.uid,
+          user.displayName || 'Administrador'
+        );
+        const cloudSnap = await saveCloudBackupSnapshot(
+          {
+            id: 'latest-auto',
+            label: 'Salvamento automático em tempo real',
+            kind: 'auto',
+            payload,
+            summary,
+          },
+          user.uid,
+          user.displayName || 'Administrador'
+        );
+        setCloudBackups((prev) => [
+          cloudSnap,
+          ...prev.filter((b) => b.id !== 'latest-auto'),
+        ]);
+      }
+
+      setHasUnsavedChanges(false);
+      setLastSavedAtIso(nowIso);
+      notify(
+        user && isStaff
+          ? 'Todas as alterações foram salvas localmente e na nuvem!'
+          : 'Todas as alterações foram salvas com sucesso!',
+        'success'
+      );
+    } catch (err) {
+      notify(formatFriendlyFirestoreError(err), 'error');
+    } finally {
+      setSavingAll(false);
+    }
+  };
+
+  const handleCreateManualBackup = async (label: string) => {
+    const stamped = saveLocalSiteConfig(siteConfig);
+    const { payload, summary } = buildBackupPayload({
+      siteConfig: stamped,
+      courses: effectiveCourses,
+      announcements: effectiveAnnouncements,
+      materials: effectiveMaterials,
+      quizzes: effectiveAdminQuizzes,
+      registrationsCount: effectiveAdminRegistrations.length,
+      doubtsCount: effectiveAdminDoubts.length,
+    });
+    const nowIso = new Date().toISOString();
+    const localRecord: BackupSnapshotRecord = {
+      id: `manual-${Date.now()}`,
+      label,
+      kind: 'manual',
+      createdAtIso: nowIso,
+      createdByName: user?.displayName || 'Administrador',
+      source: 'local',
+      summary,
+      payload,
+    };
+    setLocalBackups(saveLocalBackupSnapshot(localRecord));
+
+    if (user && isStaff) {
+      try {
+        const cloudRec = await saveCloudBackupSnapshot(
+          { label, kind: 'manual', payload, summary },
+          user.uid,
+          user.displayName || 'Administrador'
+        );
+        setCloudBackups((prev) => [cloudRec, ...prev]);
+        notify('Backup manual salvo localmente e na nuvem!', 'success');
+        return;
+      } catch (err) {
+        notify(formatFriendlyFirestoreError(err), 'error');
+        return;
+      }
+    }
+    notify('Backup manual salvo com sucesso!', 'success');
+  };
+
+  const handleRestoreBackup = async (snapshot: BackupSnapshotRecord) => {
+    const restored = saveLocalSiteConfig(snapshot.payload.siteConfig);
+    setSiteConfig(restored);
+    setHasUnsavedChanges(false);
+    setLastSavedAtIso(new Date().toISOString());
+
+    if (user && isStaff) {
+      try {
+        await saveSiteConfigToFirestore(
+          restored,
+          user.uid,
+          user.displayName || 'Administrador'
+        );
+      } catch {
+        // Local restore already applied
+      }
+    }
+    notify(`Backup "${snapshot.label}" restaurado com sucesso!`, 'success');
+  };
+
+  const handleImportBackupPayload = async (payload: BackupPayload) => {
+    const restored = saveLocalSiteConfig(payload.siteConfig);
+    setSiteConfig(restored);
+    setHasUnsavedChanges(false);
+    setLastSavedAtIso(new Date().toISOString());
+    if (user && isStaff) {
+      try {
+        await saveSiteConfigToFirestore(
+          restored,
+          user.uid,
+          user.displayName || 'Administrador'
+        );
+      } catch {
+        // Local restore already applied
+      }
+    }
+  };
+
+  const handleDeleteBackup = async (snapshot: BackupSnapshotRecord) => {
+    if (snapshot.source === 'local') {
+      setLocalBackups(deleteLocalBackupSnapshot(snapshot.id));
+      notify('Cópia local removida.', 'success');
+      return;
+    }
+    if (user && isAdmin) {
+      try {
+        await deleteCloudBackupSnapshot(snapshot.id);
+        setCloudBackups((prev) => prev.filter((b) => b.id !== snapshot.id));
+        notify('Backup da nuvem removido.', 'success');
+      } catch (err) {
+        notify(formatFriendlyFirestoreError(err), 'error');
+      }
+    }
+  };
+
+  const mergedBackups = [...cloudBackups, ...localBackups].sort((a, b) =>
+    b.createdAtIso.localeCompare(a.createdAtIso)
+  );
+
+  const handleRequestNavigateView = (view: ActiveView) => {
+    if (view === 'admin' && !adminUnlocked) {
+      setAdminGateOpen(true);
+      return;
+    }
+    setActiveView(view);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleExitAdmin = () => {
+    setAdminUnlocked(false);
+    setActiveView('public');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    notify('Você saiu do Painel do Administrador.', 'success');
+  };
+
+  return (
+    <div
+      translate="no"
+      className="notranslate min-h-screen flex flex-col bg-[#FAF9F6] text-[#17201B]"
+    >
+      <Header
+        activeView={activeView}
+        isSignedIn={Boolean(user)}
+        isStaff={isStaff}
+        onNavigateView={handleRequestNavigateView}
+        onJumpSection={handleJumpSection}
+      />
+
+      <div className="flex-1">
+        {!authReady ? (
+          <div className="max-w-6xl mx-auto px-5 sm:px-8 py-24 text-center text-sm text-[#66736C]">
+            Carregando portal…
+          </div>
+        ) : activeView === 'student' ? (
+          <StudentArea
+            user={user}
+            role={role}
+            isStaff={isStaff}
+            courses={effectiveCourses}
+            registrations={myRegistrations}
+            announcements={effectiveAnnouncements}
+            materials={effectiveMaterials}
+            doubts={effectiveStudentDoubts}
+            quizzes={effectiveActiveQuizzes}
+            attempts={myAttempts}
+            onSignIn={handleSignIn}
+            onSignOut={handleSignOut}
+            onNavigateView={handleRequestNavigateView}
+            onJumpToRegister={() => handleJumpSection('inscricao')}
+            onRefreshStudentData={async () => {
+              if (user) {
+                await loadStudentData(user);
+                if (isStaff) await loadStaffData(isAdmin);
+              }
+            }}
+            onAnnouncementViewed={handleAnnouncementViewed}
+            onNotify={notify}
+          />
+        ) : activeView === 'admin' && adminUnlocked ? (
+          <AdminPanel
+            user={user}
+            role={role}
+            isAdmin={isAdmin}
+            isStaff={isStaff}
+            siteConfig={siteConfig}
+            hasUnsavedChanges={hasUnsavedChanges}
+            savingAll={savingAll}
+            lastSavedAtIso={lastSavedAtIso}
+            lastAutoBackupAtIso={lastAutoBackupAtIso}
+            backups={mergedBackups}
+            courses={effectiveCourses}
+            registrations={effectiveAdminRegistrations}
+            announcements={effectiveAnnouncements}
+            materials={effectiveMaterials}
+            doubts={effectiveAdminDoubts}
+            quizzes={effectiveAdminQuizzes}
+            attempts={effectiveAdminAttempts}
+            usersList={usersList}
+            rolesList={rolesList}
+            onSiteConfigChange={handleSiteConfigChange}
+            onSaveAll={handleSaveAll}
+            onCreateManualBackup={handleCreateManualBackup}
+            onRestoreBackup={handleRestoreBackup}
+            onDeleteBackup={handleDeleteBackup}
+            onImportBackupPayload={handleImportBackupPayload}
+            onExitAdmin={handleExitAdmin}
+            onSignIn={handleSignIn}
+            onNavigateView={handleRequestNavigateView}
+            onRefreshAll={refreshAll}
+            onNotify={notify}
+          />
+        ) : (
+          <PublicPortal
+            siteConfig={siteConfig}
+            courses={effectiveCourses}
+            announcements={effectiveAnnouncements}
+            materials={effectiveMaterials}
+            doubts={effectivePublicDoubts}
+            quizzes={effectiveActiveQuizzes}
+            user={user}
+            myRegistrations={myRegistrations}
+            selectedCourseId={resolvedSelectedCourseId}
+            loadingData={loadingPublic}
+            onSelectCourse={setSelectedCourseId}
+            onSignIn={handleSignIn}
+            onNavigateView={handleRequestNavigateView}
+            onOpenLgpd={() => setLgpdOpen(true)}
+            onRegistrationCreated={refreshAll}
+            onAnnouncementViewed={handleAnnouncementViewed}
+            isStaff={isStaff}
+            onNotify={notify}
+          />
+        )}
+      </div>
+
+      <Footer
+        siteConfig={siteConfig}
+        onNavigateView={handleRequestNavigateView}
+        onJumpSection={handleJumpSection}
+        onOpenLgpd={() => setLgpdOpen(true)}
+        onOpenAdminGate={() => setAdminGateOpen(true)}
+      />
+
+      <AdminAccessModal
+        open={adminGateOpen}
+        onClose={() => setAdminGateOpen(false)}
+        onUnlocked={() => {
+          setAdminGateOpen(false);
+          setAdminUnlocked(true);
+          setActiveView('admin');
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+          notify('Painel do Administrador desbloqueado.', 'success');
+        }}
+      />
+
+      <LgpdModal open={lgpdOpen} onClose={() => setLgpdOpen(false)} />
+
+      {/* Accessible Toast */}
+      {toast && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="fixed bottom-5 right-5 z-50 max-w-sm bg-white border border-[#E3E0D8] rounded-xl shadow-lg px-4 py-3.5 flex items-start gap-3"
+        >
+          {toast.tone === 'success' ? (
+            <CheckCircle2
+              className="w-5 h-5 text-[#1B5E3C] shrink-0 mt-0.5"
+              aria-hidden="true"
+            />
+          ) : (
+            <AlertCircle
+              className="w-5 h-5 text-[#991B1B] shrink-0 mt-0.5"
+              aria-hidden="true"
+            />
+          )}
+          <p className="text-sm text-[#17201B] leading-snug flex-1">
+            {toast.message}
+          </p>
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="Fechar aviso"
+            className="text-[#66736C] hover:text-[#17201B] shrink-0 cursor-pointer"
+          >
+            <X className="w-4 h-4" aria-hidden="true" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function App() {
+  return (
+    <ErrorBoundary>
+      <PortalShell />
+    </ErrorBoundary>
+  );
+}

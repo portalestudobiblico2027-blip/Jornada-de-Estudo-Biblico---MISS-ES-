@@ -1,0 +1,66 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Fraunces", Georgia, serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-canvas: #FAF9F6;
+  --color-surface: #FFFFFF;
+  --color-surface-muted: #F2F0EA;
+  --color-hairline: #E3E0D8;
+  --color-hairline-strong: #CDC8BC;
+
+  --color-ink: #17201B;
+  --color-ink-secondary: #46534C;
+  --color-ink-muted: #66736C;
+
+  --color-mission: #1B5E3C;
+  --color-mission-hover: #14492E;
+  --color-mission-soft: #ECF4EF;
+
+  --color-harvest: #9A6F1C;
+  --color-harvest-soft: #FAF4E6;
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    font-family: var(--font-sans);
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+  }
+
+  h1, h2, h3, .font-editorial {
+    font-family: var(--font-display);
+  }
+
+  h1, h2 {
+    text-wrap: balance;
+  }
+
+  .tabular-nums {
+    font-variant-numeric: tabular-nums;
+  }
+
+  :focus-visible {
+    outline: 2px solid #1B5E3C;
+    outline-offset: 2px;
+  }
+}
+
+.font-hero-arial-black {
+  font-family: "Arial Black", "Arial Bold", Gadget, Arial, sans-serif;
+  font-weight: 900;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
