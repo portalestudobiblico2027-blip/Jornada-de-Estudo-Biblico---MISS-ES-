@@ -6,6 +6,10 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
+    export default defineConfig(() => {
+  return {
+    base: '/Jornada-de-Estudo-Biblico---MISS-ES-/',
+    plugins: [
     plugins: [
       react(),
       tailwindcss(),
