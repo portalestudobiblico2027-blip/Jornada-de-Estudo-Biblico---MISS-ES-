@@ -281,6 +281,19 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidManualPdfChunk(data) {
+      return data.keys().hasAll(['versionId', 'index', 'totalChunks', 'data', 'fileName', 'uploadedBy', 'updatedAt'])
+        && data.keys().hasOnly(['versionId', 'index', 'totalChunks', 'data', 'fileName', 'uploadedBy', 'updatedAt'])
+        && data.versionId is string && data.versionId.size() >= 4 && data.versionId.size() <= 64 && data.versionId.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.index is number && data.index >= 0 && data.index < 6
+        && data.totalChunks is number && data.totalChunks >= 1 && data.totalChunks <= 6
+        && data.index < data.totalChunks
+        && data.data is string && data.data.size() >= 1 && data.data.size() <= 320000
+        && data.fileName is string && data.fileName.size() >= 1 && data.fileName.size() <= 180
+        && data.uploadedBy is string && data.uploadedBy.size() >= 1 && data.uploadedBy.size() <= 128 && data.uploadedBy.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.updatedAt is timestamp;
+    }
+
     // ─── /users/{userId} (PII isolated to owner or admin) ──────────────────
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
@@ -517,6 +530,23 @@ service cloud.firestore {
         && incoming().createdBy == request.auth.uid
         && incoming().updatedAt == request.time;
       allow delete: if isValidId(backupId) && isAdmin();
+    }
+
+    // ─── /manualPdfChunks/{chunkId} (Public Manual PDF chunks up to 1 MB) ────
+    match /manualPdfChunks/{chunkId} {
+      allow get: if isValidId(chunkId);
+      allow list: if false;
+      allow create: if isValidId(chunkId) && isStaff()
+        && isValidManualPdfChunk(incoming())
+        && incoming().uploadedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(chunkId) && isStaff()
+        && isValidManualPdfChunk(incoming())
+        && incoming().versionId == existing().versionId
+        && incoming().index == existing().index
+        && incoming().uploadedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(chunkId) && isStaff();
     }
   }
 }

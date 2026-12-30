@@ -85,7 +85,10 @@ export function isSafeManualPdfUrl(raw: string | undefined): string | null {
   if (
     trimmed.startsWith('data:application/pdf;base64,') ||
     trimmed.startsWith('https://') ||
-    trimmed.startsWith('http://')
+    trimmed.startsWith('http://') ||
+    /^firestore-pdf:\/\/[a-zA-Z0-9_-]{4,64}:[1-6]$/.test(trimmed) ||
+    ((trimmed.startsWith('./') || trimmed.startsWith('/')) &&
+      trimmed.split('?')[0].toLowerCase().endsWith('.pdf'))
   ) {
     return trimmed;
   }

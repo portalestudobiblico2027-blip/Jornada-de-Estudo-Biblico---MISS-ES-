@@ -43,6 +43,12 @@ import {
 } from './lib/siteConfig';
 import { startLiveUpdateWatcher } from './lib/autoSync';
 import {
+  deleteManualPdfChunksFromFirestore,
+  loadLocalManualPdf,
+  parseFirestorePdfPointer,
+  uploadManualPdfChunksToFirestore,
+} from './lib/manualPdfStorage';
+import {
   DEMO_ANNOUNCEMENTS,
   DEMO_ATTEMPTS,
   DEMO_COURSES,
@@ -152,6 +158,7 @@ function PortalShell() {
   );
   const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
   const hasUnsavedChangesRef = useRef(false);
+  const lastCloudManualPdfPointerRef = useRef<string>('');
   useEffect(() => {
     hasUnsavedChangesRef.current = hasUnsavedChanges;
     window.__JEB_HAS_UNSAVED_CHANGES__ = hasUnsavedChanges;
@@ -317,18 +324,23 @@ function PortalShell() {
       );
       setAnnouncements(loadedAnns);
 
-      if (remoteConfig && !hasUnsavedChangesRef.current) {
-        setSiteConfig((prev) => {
-          const prevTime = prev.updatedAtIso ? Date.parse(prev.updatedAtIso) : 0;
-          const remoteTime = remoteConfig.updatedAtIso
-            ? Date.parse(remoteConfig.updatedAtIso)
-            : 0;
-          if (remoteTime > prevTime) {
-            persistLocalSiteConfigExact(remoteConfig);
-            return remoteConfig;
-          }
-          return prev;
-        });
+      if (remoteConfig) {
+        if (remoteConfig.journey.manualPdfUrl) {
+          lastCloudManualPdfPointerRef.current = remoteConfig.journey.manualPdfUrl;
+        }
+        if (!hasUnsavedChangesRef.current) {
+          setSiteConfig((prev) => {
+            const prevTime = prev.updatedAtIso ? Date.parse(prev.updatedAtIso) : 0;
+            const remoteTime = remoteConfig.updatedAtIso
+              ? Date.parse(remoteConfig.updatedAtIso)
+              : 0;
+            if (remoteTime > prevTime) {
+              persistLocalSiteConfigExact(remoteConfig);
+              return remoteConfig;
+            }
+            return prev;
+          });
+        }
       }
     } catch (err) {
       console.error('Erro ao carregar dados públicos:', err);
@@ -782,11 +794,36 @@ function PortalShell() {
       setLastAutoBackupAtIso(nowIso);
 
       if (user && isStaff) {
+        const nextPointer = stamped.journey.manualPdfUrl || '';
+        const prevPointer = lastCloudManualPdfPointerRef.current;
+        const parsedNext = parseFirestorePdfPointer(nextPointer);
+
+        if (parsedNext) {
+          const localPdf = await loadLocalManualPdf();
+          if (
+            localPdf &&
+            localPdf.versionId === parsedNext.versionId &&
+            !localPdf.uploadedToCloud
+          ) {
+            await uploadManualPdfChunksToFirestore(localPdf, user.uid);
+          }
+        }
+
         await saveSiteConfigToFirestore(
           stamped,
           user.uid,
           user.displayName || 'Administrador'
         );
+
+        if (
+          prevPointer &&
+          prevPointer !== nextPointer &&
+          parseFirestorePdfPointer(prevPointer)
+        ) {
+          await deleteManualPdfChunksFromFirestore(prevPointer);
+        }
+        lastCloudManualPdfPointerRef.current = nextPointer;
+
         const cloudSnap = await saveCloudBackupSnapshot(
           {
             id: 'latest-auto',

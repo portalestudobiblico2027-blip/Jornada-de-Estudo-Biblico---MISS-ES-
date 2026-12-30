@@ -691,6 +691,54 @@
         "createdAtIso",
         "updatedAt"
       ]
+    },
+    "ManualPdfChunk": {
+      "title": "ManualPdfChunk",
+      "description": "Parte (chunk base64) do arquivo PDF do Manual de Instrução de Uso do Portal (suporta até 1 MB com download público direto sem login).",
+      "type": "object",
+      "properties": {
+        "versionId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "index": {
+          "type": "number"
+        },
+        "totalChunks": {
+          "type": "number"
+        },
+        "data": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 320000
+        },
+        "fileName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 180
+        },
+        "uploadedBy": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "versionId",
+        "index",
+        "totalChunks",
+        "data",
+        "fileName",
+        "uploadedBy",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -741,6 +789,10 @@
     "/backups/{backupId}": {
       "schema": { "$ref": "BackupSnapshot" },
       "description": "Snapshots de backup em tempo real e manuais restritos à equipe."
+    },
+    "/manualPdfChunks/{chunkId}": {
+      "schema": { "$ref": "ManualPdfChunk" },
+      "description": "Partes base64 do PDF do Manual de Instrução de Uso (até 1 MB), com leitura direta por ID para visitantes e escrita restrita à equipe."
     }
   }
 }

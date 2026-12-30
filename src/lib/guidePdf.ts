@@ -14,6 +14,10 @@ import {
   OFFICIAL_HD_LOGO_PATH,
   resolveAssetUrl,
 } from './siteConfig';
+import {
+  FIRESTORE_PDF_PREFIX,
+  loadManualPdfBytesByPointer,
+} from './manualPdfStorage';
 
 export interface GuidePdfOptions {
   instructorName?: string;
@@ -26,6 +30,7 @@ export interface GuidePdfOptions {
 function triggerAnchorDownload(href: string, filename: string, external = false): void {
   const anchor = document.createElement('a');
   anchor.href = href;
+  anchor.style.display = 'none';
   if (external) {
     anchor.target = '_blank';
     anchor.rel = 'noopener noreferrer';
@@ -34,51 +39,167 @@ function triggerAnchorDownload(href: string, filename: string, external = false)
   }
   document.body.appendChild(anchor);
   anchor.click();
-  document.body.removeChild(anchor);
+  window.setTimeout(() => {
+    anchor.remove();
+  }, 100);
+}
+
+function ensurePdfFileName(raw: string | undefined): string {
+  const base = (raw || '').trim() || 'manual-de-uso-jornada-biblica-2027.pdf';
+  return base.toLowerCase().endsWith('.pdf') ? base : `${base}.pdf`;
+}
+
+/**
+ * Checks whether raw bytes represent a real PDF document by verifying
+ * the "%PDF-" magic signature (tolerating optional UTF-8 BOM or leading whitespace).
+ */
+export function isPdfBytes(buffer: ArrayBuffer): boolean {
+  const bytes = new Uint8Array(buffer);
+  if (bytes.length < 8) return false;
+  let offset = 0;
+  if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) {
+    offset = 3;
+  }
+  const maxScan = Math.min(bytes.length - 5, 1024);
+  while (
+    offset < maxScan &&
+    (bytes[offset] === 0x20 ||
+      bytes[offset] === 0x09 ||
+      bytes[offset] === 0x0a ||
+      bytes[offset] === 0x0d)
+  ) {
+    offset += 1;
+  }
+  return (
+    bytes[offset] === 0x25 && // %
+    bytes[offset + 1] === 0x50 && // P
+    bytes[offset + 2] === 0x44 && // D
+    bytes[offset + 3] === 0x46 && // F
+    bytes[offset + 4] === 0x2d // -
+  );
+}
+
+/**
+ * Converts common share links (Google Drive, Dropbox, GitHub blob) into direct download URLs
+ * so they serve raw PDF bytes instead of an HTML preview page.
+ */
+export function normalizePdfDownloadUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase();
+
+    if (host.includes('drive.google.com')) {
+      const fileMatch = parsed.pathname.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
+      const id = fileMatch?.[1] || parsed.searchParams.get('id');
+      if (id) {
+        return `https://drive.google.com/uc?export=download&id=${encodeURIComponent(id)}`;
+      }
+    }
+
+    if (host.includes('dropbox.com')) {
+      parsed.searchParams.set('dl', '1');
+      return parsed.toString();
+    }
+
+    if (host === 'github.com') {
+      const parts = parsed.pathname.split('/').filter(Boolean);
+      if (parts.length >= 5 && parts[2] === 'blob') {
+        const [owner, repo, , branch, ...rest] = parts;
+        return `https://raw.githubusercontent.com/${owner}/${repo}/${branch}/${rest.join('/')}`;
+      }
+    }
+  } catch {
+    // Keep original trimmed URL when not parseable
+  }
+  return trimmed;
+}
+
+function downloadPdfBuffer(buffer: ArrayBuffer, filename: string): void {
+  const blob = new Blob([buffer], { type: 'application/pdf' });
+  const blobUrl = URL.createObjectURL(blob);
+  triggerAnchorDownload(blobUrl, ensurePdfFileName(filename));
+  // Keep Blob URL alive long enough for slower browsers/disk writes (prevents truncated files)
+  window.setTimeout(() => URL.revokeObjectURL(blobUrl), 30_000);
 }
 
 /**
  * Downloads the custom PDF uploaded/configured by the administrator in
- * "Como Funciona". If none is set, generates and downloads the built-in
- * illustrated Manual PDF automatically.
+ * "Como Funciona". Always validates the "%PDF-" magic bytes so HTML pages
+ * or corrupted data are never saved with a .pdf extension.
+ * If none is set (or an inline copy is corrupted), generates and downloads
+ * the built-in illustrated Manual PDF automatically.
  */
 export async function downloadCustomOrDefaultGuidePdf(
   options?: GuidePdfOptions
 ): Promise<'custom' | 'default'> {
   const safeUrl = isSafeManualPdfUrl(options?.customPdfUrl);
-  const safeName =
-    (options?.customPdfFileName || '').trim() ||
-    'manual-de-uso-jornada-biblica-2027.pdf';
+  const safeName = ensurePdfFileName(options?.customPdfFileName);
 
   if (safeUrl) {
-    if (safeUrl.startsWith('data:application/pdf;base64,')) {
-      const base64 = safeUrl.slice('data:application/pdf;base64,'.length);
-      const binary = atob(base64);
-      const bytes = new Uint8Array(binary.length);
-      for (let i = 0; i < binary.length; i += 1) {
-        bytes[i] = binary.charCodeAt(i);
+    if (safeUrl.startsWith(FIRESTORE_PDF_PREFIX)) {
+      try {
+        const buffer = await loadManualPdfBytesByPointer(safeUrl);
+        if (buffer && isPdfBytes(buffer)) {
+          downloadPdfBuffer(buffer, safeName);
+          return 'custom';
+        }
+        console.warn('PDF em nuvem não encontrado ou inválido; gerando manual padrão.');
+      } catch (err) {
+        console.warn('Falha ao ler PDF em nuvem; gerando manual padrão.', err);
       }
-      const blob = new Blob([bytes], { type: 'application/pdf' });
-      const blobUrl = URL.createObjectURL(blob);
-      triggerAnchorDownload(blobUrl, safeName);
-      window.setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
-      return 'custom';
+      await downloadPortalGuidePdf(options);
+      return 'default';
     }
 
-    try {
-      const res = await fetch(safeUrl);
-      if (res.ok) {
-        const blob = await res.blob();
-        const blobUrl = URL.createObjectURL(blob);
-        triggerAnchorDownload(blobUrl, safeName);
-        window.setTimeout(() => URL.revokeObjectURL(blobUrl), 2000);
+    if (safeUrl.startsWith('data:application/pdf;base64,')) {
+      try {
+        const rawBase64 = safeUrl
+          .slice('data:application/pdf;base64,'.length)
+          .replace(/\s+/g, '');
+        const binary = atob(rawBase64);
+        const bytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i += 1) {
+          bytes[i] = binary.charCodeAt(i);
+        }
+        if (!isPdfBytes(bytes.buffer)) {
+          throw new Error('Cabeçalho %PDF- ausente no arquivo salvo.');
+        }
+        downloadPdfBuffer(bytes.buffer, safeName);
         return 'custom';
+      } catch (err) {
+        console.warn('PDF personalizado salvo está inválido; gerando manual padrão.', err);
+        await downloadPortalGuidePdf(options);
+        return 'default';
+      }
+    }
+
+    const directUrl = normalizePdfDownloadUrl(safeUrl);
+    try {
+      const res = await fetch(directUrl, {
+        cache: 'no-store',
+        credentials: 'omit',
+      });
+      if (res.ok) {
+        const buffer = await res.arrayBuffer();
+        if (isPdfBytes(buffer)) {
+          downloadPdfBuffer(buffer, safeName);
+          return 'custom';
+        }
+        console.warn(
+          'O link externo não retornou um arquivo PDF direto (ex.: página HTML ou login do Google). Baixando o manual ilustrado padrão diretamente.'
+        );
       }
     } catch {
-      // External host may block CORS fetch — open via safe anchor
+      console.warn(
+        'Não foi possível baixar o link externo diretamente (bloqueio de acesso/CORS). Baixando o manual ilustrado padrão diretamente.'
+      );
     }
-    triggerAnchorDownload(safeUrl, safeName, true);
-    return 'custom';
+
+    // Never redirect visitors to Google Drive or login screens on "Baixar Manual em PDF".
+    // Immediately download the complete, valid built-in PDF instead.
+    await downloadPortalGuidePdf(options);
+    return 'default';
   }
 
   await downloadPortalGuidePdf(options);
@@ -94,18 +215,74 @@ const COLOR_MUTED: [number, number, number] = [70, 83, 76]; // #46534C
 const COLOR_LINE: [number, number, number] = [227, 224, 216]; // #E3E0D8
 const COLOR_CREAM: [number, number, number] = [250, 249, 246]; // #FAF9F6
 
-async function fetchAsDataUrl(src: string): Promise<string | null> {
+interface EmbeddedImageAsset {
+  dataUrl: string;
+  format: 'PNG' | 'JPEG';
+}
+
+async function loadImageElement(src: string): Promise<HTMLImageElement | null> {
+  return await new Promise((resolve) => {
+    const img = new Image();
+    if (/^https?:\/\//i.test(src)) {
+      img.crossOrigin = 'anonymous';
+    }
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+}
+
+/**
+ * Re-encodes logo and cover images via offscreen canvas to guaranteed crisp,
+ * PDF-reader-safe RGB JPEG or compact PNG bytes (keeps PDF ~300 KB instead of ~5 MB
+ * and avoids format mismatches like WebP/JPEG passed as PNG).
+ */
+async function optimizeImageForPdf(
+  src: string,
+  opts: {
+    maxWidth: number;
+    maxHeight: number;
+    format: 'PNG' | 'JPEG';
+    quality?: number;
+    background?: string;
+  }
+): Promise<EmbeddedImageAsset | null> {
   try {
-    const res = await fetch(src);
-    if (!res.ok) return null;
-    const blob = await res.blob();
-    return await new Promise<string | null>((resolve) => {
-      const reader = new FileReader();
-      reader.onloadend = () =>
-        resolve(typeof reader.result === 'string' ? reader.result : null);
-      reader.onerror = () => resolve(null);
-      reader.readAsDataURL(blob);
-    });
+    const img = await loadImageElement(src);
+    if (!img || !img.naturalWidth || !img.naturalHeight) return null;
+
+    const scale = Math.min(
+      1,
+      opts.maxWidth / img.naturalWidth,
+      opts.maxHeight / img.naturalHeight
+    );
+    const targetW = Math.max(1, Math.round(img.naturalWidth * scale));
+    const targetH = Math.max(1, Math.round(img.naturalHeight * scale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    if (opts.background) {
+      ctx.fillStyle = opts.background;
+      ctx.fillRect(0, 0, targetW, targetH);
+    }
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+
+    if (opts.format === 'JPEG') {
+      return {
+        dataUrl: canvas.toDataURL('image/jpeg', opts.quality ?? 0.86),
+        format: 'JPEG',
+      };
+    }
+    return {
+      dataUrl: canvas.toDataURL('image/png'),
+      format: 'PNG',
+    };
   } catch {
     return null;
   }
@@ -122,15 +299,30 @@ export async function downloadPortalGuidePdf(
     ? resolveAssetUrl(options.logoUrl)
     : OFFICIAL_HD_LOGO_PATH;
 
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  const doc = new jsPDF({
+    orientation: 'portrait',
+    unit: 'mm',
+    format: 'a4',
+    compress: true,
+  });
   const pageW = 210;
   const pageH = 297;
   const margin = 16;
   const contentW = pageW - margin * 2;
 
-  const [coverDataUrl, logoDataUrl] = await Promise.all([
-    fetchAsDataUrl(manualCover3d),
-    fetchAsDataUrl(logoSource),
+  const [coverAsset, logoAsset] = await Promise.all([
+    optimizeImageForPdf(manualCover3d, {
+      maxWidth: 720,
+      maxHeight: 960,
+      format: 'JPEG',
+      quality: 0.86,
+      background: '#0E281C',
+    }),
+    optimizeImageForPdf(logoSource, {
+      maxWidth: 256,
+      maxHeight: 256,
+      format: 'PNG',
+    }),
   ]);
 
   // ─── Page 1: Luxury Editorial 3D Cover ───
@@ -144,9 +336,9 @@ export async function downloadPortalGuidePdf(
   doc.setLineWidth(0.2);
   doc.rect(12, 12, pageW - 24, pageH - 24);
 
-  if (logoDataUrl) {
+  if (logoAsset) {
     try {
-      doc.addImage(logoDataUrl, 'PNG', pageW / 2 - 15, 22, 30, 30);
+      doc.addImage(logoAsset.dataUrl, logoAsset.format, pageW / 2 - 15, 22, 30, 30, undefined, 'FAST');
     } catch {
       // Ignore logo decode error
     }
@@ -172,9 +364,9 @@ export async function downloadPortalGuidePdf(
     align: 'center',
   });
 
-  if (coverDataUrl) {
+  if (coverAsset) {
     try {
-      doc.addImage(coverDataUrl, 'JPEG', pageW / 2 - 52, 106, 104, 138);
+      doc.addImage(coverAsset.dataUrl, coverAsset.format, pageW / 2 - 52, 106, 104, 138, undefined, 'FAST');
       doc.setDrawColor(...COLOR_GOLD);
       doc.setLineWidth(0.35);
       doc.rect(pageW / 2 - 52, 106, 104, 138);
@@ -469,9 +661,9 @@ export async function downloadPortalGuidePdf(
   doc.setLineWidth(0.9);
   doc.line(12.5, 70.5, pageW - 12.5, 70.5);
 
-  if (logoDataUrl) {
+  if (logoAsset) {
     try {
-      doc.addImage(logoDataUrl, 'PNG', pageW / 2 - 11, 18, 22, 22);
+      doc.addImage(logoAsset.dataUrl, logoAsset.format, pageW / 2 - 11, 18, 22, 22, undefined, 'FAST');
     } catch {
       // Continue gracefully without logo
     }
@@ -629,5 +821,9 @@ export async function downloadPortalGuidePdf(
     });
   }
 
-  doc.save('manual-de-uso-jornada-biblica-2027.pdf');
+  const pdfBuffer = doc.output('arraybuffer');
+  if (!isPdfBytes(pdfBuffer)) {
+    throw new Error('O arquivo PDF gerado não passou na verificação de integridade.');
+  }
+  downloadPdfBuffer(pdfBuffer, 'manual-de-uso-jornada-biblica-2027.pdf');
 }
