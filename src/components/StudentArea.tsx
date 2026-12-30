@@ -39,6 +39,7 @@ import {
   downloadMaterialPdf,
 } from '../lib/pdf';
 import { isDemoId } from '../lib/demoData';
+import { OFFICIAL_HD_LOGO_PATH } from '../lib/siteConfig';
 import {
   OperationType,
   type Announcement,
@@ -234,7 +235,7 @@ export function StudentArea({
       <main className="max-w-3xl mx-auto px-5 sm:px-8 py-20">
         <div className="bg-white border border-[#E3E0D8] rounded-xl p-8 sm:p-12 text-center">
           <img
-            src="/assets/logo-missoes-hd.png"
+            src={OFFICIAL_HD_LOGO_PATH}
             alt="Logotipo oficial da Secretaria de Missões"
             referrerPolicy="no-referrer"
             className="w-28 h-28 mx-auto mb-5 object-contain"

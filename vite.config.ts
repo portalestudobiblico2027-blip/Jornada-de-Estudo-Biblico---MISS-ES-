@@ -7,7 +7,7 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
-    base: '/Jornada-de-Estudo-Biblico---MISS-ES-/',
+    base: './',
 
     plugins: [
       react(),
@@ -24,6 +24,11 @@ export default defineConfig(() => {
           const distAssets = path.resolve(distDir, 'src/assets');
           if (fs.existsSync(distDir) && fs.existsSync(srcAssets)) {
             fs.cpSync(srcAssets, distAssets, {recursive: true, force: true});
+          }
+          const cnameSrc = path.resolve(__dirname, 'CNAME');
+          const cnameDest = path.resolve(distDir, 'CNAME');
+          if (fs.existsSync(distDir) && fs.existsSync(cnameSrc)) {
+            fs.copyFileSync(cnameSrc, cnameDest);
           }
         },
       },

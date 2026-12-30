@@ -6,7 +6,11 @@ import {
   RotateCcw,
   Trash2,
 } from 'lucide-react';
-import { DEFAULT_SITE_CONFIG, getTextStyleClass } from '../lib/siteConfig';
+import {
+  DEFAULT_SITE_CONFIG,
+  getTextStyleClass,
+  resolveAssetUrl,
+} from '../lib/siteConfig';
 import type {
   FooterConfig,
   FooterLinkAction,
@@ -271,7 +275,7 @@ export function AdminFooterEditor({
               <div className="md:col-span-5 flex items-start gap-4">
                 {f.showLogo && (
                   <img
-                    src={f.logoUrl.trim() || OFFICIAL_HD_LOGO_PATH}
+                    src={resolveAssetUrl(f.logoUrl)}
                     alt={f.logoAlt || 'Logotipo oficial'}
                     referrerPolicy="no-referrer"
                     className="w-16 h-16 object-contain shrink-0"

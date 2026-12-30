@@ -1,7 +1,9 @@
 import React, { useRef, useState } from 'react';
 import { Image as ImageIcon, RotateCcw, Upload } from 'lucide-react';
 
-export const OFFICIAL_HD_LOGO_PATH = '/assets/logo-missoes-hd.png';
+import { OFFICIAL_HD_LOGO_PATH, resolveAssetUrl } from '../lib/siteConfig';
+
+export { OFFICIAL_HD_LOGO_PATH };
 
 interface LogoUploaderFieldProps {
   title: string;
@@ -97,7 +99,7 @@ export function LogoUploaderField({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [processing, setProcessing] = useState(false);
 
-  const effectiveUrl = logoUrl.trim() || OFFICIAL_HD_LOGO_PATH;
+  const effectiveUrl = resolveAssetUrl(logoUrl);
   const isDefaultHd = effectiveUrl === OFFICIAL_HD_LOGO_PATH;
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {

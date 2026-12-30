@@ -37,7 +37,7 @@ import {
   generateProtocol,
   handleFirestoreError,
 } from '../lib/firebase';
-import { getTextStyleClass } from '../lib/siteConfig';
+import { getTextStyleClass, resolveAssetUrl } from '../lib/siteConfig';
 import { isDemoId } from '../lib/demoData';
 import { downloadMaterialPdf } from '../lib/pdf';
 import {
@@ -498,7 +498,7 @@ export function PublicPortal({
             <div className="lg:col-span-4 flex justify-center lg:justify-end">
               <div className="w-full max-w-sm bg-white/[0.06] backdrop-blur-sm border border-white/15 rounded-2xl p-7 sm:p-8 text-center">
                 <img
-                  src={siteConfig.hero.logoUrl?.trim() || '/assets/logo-missoes-hd.png'}
+                  src={resolveAssetUrl(siteConfig.hero.logoUrl)}
                   alt={siteConfig.hero.logoAlt || 'Logotipo oficial da Secretaria de Missões — Romanos 10.15'}
                   referrerPolicy="no-referrer"
                   className="w-44 h-44 sm:w-48 sm:h-48 mx-auto object-contain drop-shadow-[0_14px_30px_rgba(0,0,0,0.32)]"

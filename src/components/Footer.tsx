@@ -1,5 +1,5 @@
 import { Lock } from 'lucide-react';
-import { getTextStyleClass } from '../lib/siteConfig';
+import { getTextStyleClass, resolveAssetUrl } from '../lib/siteConfig';
 import type { FooterLinkItem, SiteConfig } from '../types';
 import type { ActiveView } from './Header';
 
@@ -85,7 +85,7 @@ export function Footer({
           <div className="md:col-span-5 flex items-start gap-5">
             {f.showLogo && (
               <img
-                src={f.logoUrl.trim() || '/assets/logo-missoes-hd.png'}
+                src={resolveAssetUrl(f.logoUrl)}
                 alt={f.logoAlt || 'Logotipo oficial'}
                 referrerPolicy="no-referrer"
                 className="w-24 h-24 object-contain shrink-0 drop-shadow-[0_8px_18px_rgba(0,0,0,0.3)]"

@@ -92,6 +92,7 @@ function PortalShell() {
   // Data state
   const [loadingPublic, setLoadingPublic] = useState(true);
   const [courses, setCourses] = useState<Course[]>([]);
+  const coursesRef = useRef<Course[]>([]);
   const [announcements, setAnnouncements] = useState<Announcement[]>([]);
   const [selectedCourseId, setSelectedCourseId] = useState('');
 
@@ -178,6 +179,42 @@ function PortalShell() {
     return () => clearTimeout(t);
   }, [toast]);
 
+  // ─── Scoped materials loader (matches Firestore rule: resource.data.courseId is string) ───
+  const loadMaterialsForCourses = useCallback(
+    async (courseIds: string[]): Promise<StudyMaterial[]> => {
+      const uniqueIds = Array.from(
+        new Set(courseIds.filter((id) => typeof id === 'string' && id.length > 0))
+      );
+      if (uniqueIds.length === 0) return [];
+      const chunks: string[][] = [];
+      for (let i = 0; i < uniqueIds.length; i += 30) {
+        chunks.push(uniqueIds.slice(i, i + 30));
+      }
+      const snaps = await Promise.all(
+        chunks.map((chunk) =>
+          getDocs(
+            query(
+              collection(db, 'materials'),
+              where('courseId', 'in', chunk),
+              limit(100)
+            )
+          )
+        )
+      );
+      const byId = new Map<string, StudyMaterial>();
+      for (const snap of snaps) {
+        for (const d of snap.docs) {
+          byId.set(d.id, {
+            id: d.id,
+            ...(d.data() as Omit<StudyMaterial, 'id'>),
+          });
+        }
+      }
+      return Array.from(byId.values());
+    },
+    []
+  );
+
   // ─── Public Catalog & Mural loader ───
   const loadPublicData = useCallback(async () => {
     setLoadingPublic(true);
@@ -190,12 +227,26 @@ function PortalShell() {
       const loadedCourses = coursesSnap.docs.map(
         (d) => ({ id: d.id, ...(d.data() as Omit<Course, 'id'>) })
       );
+      coursesRef.current = loadedCourses;
       setCourses(loadedCourses);
       setSelectedCourseId((prev) =>
         prev && loadedCourses.some((c) => c.id === prev)
           ? prev
           : loadedCourses[0]?.id || ''
       );
+
+      // If auth finished before public courses loaded, hydrate materials now
+      if (auth.currentUser && loadedCourses.length > 0) {
+        const currentUid = auth.currentUser.uid;
+        try {
+          const mats = await loadMaterialsForCourses(loadedCourses.map((c) => c.id));
+          if (auth.currentUser?.uid === currentUid) {
+            setMaterials(mats);
+          }
+        } catch (err) {
+          console.error('Erro ao carregar materiais do aluno:', err);
+        }
+      }
 
       const loadedAnns = annSnap.docs.map(
         (d) => ({ id: d.id, ...(d.data() as Omit<Announcement, 'id'>) })
@@ -220,7 +271,7 @@ function PortalShell() {
     } finally {
       setLoadingPublic(false);
     }
-  }, []);
+  }, [loadMaterialsForCourses]);
 
   // ─── Sync authenticated profile + resolve trusted role ───
   const resolveRoleAndProfile = useCallback(async (u: User): Promise<UserRoleType> => {
@@ -267,80 +318,101 @@ function PortalShell() {
     return 'aluno';
   }, []);
 
-  // ─── Load scoped student data (rule-enforced userId filter!) ───
+  // ─── Load scoped student data (rule-enforced filters matching firestore.rules!) ───
   const loadStudentData = useCallback(async (u: User) => {
-    try {
-      const [matSnap, regSnap, doubtSnap, quizSnap, attemptSnap] =
-        await Promise.all([
-          getDocs(query(collection(db, 'materials'), limit(100))),
-          getDocs(
-            query(
-              collection(db, 'registrations'),
-              where('userId', '==', u.uid),
-              limit(50)
-            )
-          ),
-          getDocs(
-            query(
-              collection(db, 'doubts'),
-              where('userId', '==', u.uid),
-              limit(100)
-            )
-          ),
-          getDocs(
-            query(
-              collection(db, 'quizzes'),
-              where('active', '==', true),
-              limit(50)
-            )
-          ),
-          getDocs(
-            query(
-              collection(db, 'quizAttempts'),
-              where('userId', '==', u.uid),
-              limit(100)
-            )
-          ),
-        ]);
+    const [matRes, regRes, doubtRes, quizRes, attemptRes] =
+      await Promise.allSettled([
+        loadMaterialsForCourses(coursesRef.current.map((c) => c.id)),
+        getDocs(
+          query(
+            collection(db, 'registrations'),
+            where('userId', '==', u.uid),
+            limit(50)
+          )
+        ),
+        getDocs(
+          query(
+            collection(db, 'doubts'),
+            where('userId', '==', u.uid),
+            limit(100)
+          )
+        ),
+        getDocs(
+          query(
+            collection(db, 'quizzes'),
+            where('active', '==', true),
+            limit(50)
+          )
+        ),
+        getDocs(
+          query(
+            collection(db, 'quizAttempts'),
+            where('userId', '==', u.uid),
+            limit(100)
+          )
+        ),
+      ]);
 
-      setMaterials(
-        matSnap.docs.map((d) => ({
-          id: d.id,
-          ...(d.data() as Omit<StudyMaterial, 'id'>),
-        }))
-      );
+    if (auth.currentUser?.uid !== u.uid) return;
+
+    const reportFailure = (collectionPath: string, reason: unknown) => {
+      try {
+        handleFirestoreError(reason, OperationType.LIST, collectionPath);
+      } catch {
+        notify(formatFriendlyFirestoreError(reason), 'error');
+      }
+    };
+
+    if (matRes.status === 'fulfilled') {
+      setMaterials(matRes.value);
+    } else {
+      reportFailure('materials', matRes.reason);
+    }
+
+    if (regRes.status === 'fulfilled') {
       setMyRegistrations(
-        regSnap.docs.map((d) => ({
+        regRes.value.docs.map((d) => ({
           id: d.id,
           ...(d.data() as Omit<Registration, 'id'>),
         }))
       );
+    } else {
+      reportFailure('registrations', regRes.reason);
+    }
+
+    if (doubtRes.status === 'fulfilled') {
       setMyDoubts(
-        doubtSnap.docs.map((d) => ({
+        doubtRes.value.docs.map((d) => ({
           id: d.id,
           ...(d.data() as Omit<Doubt, 'id'>),
         }))
       );
+    } else {
+      reportFailure('doubts', doubtRes.reason);
+    }
+
+    if (quizRes.status === 'fulfilled') {
       setActiveQuizzes(
-        quizSnap.docs.map((d) => ({
+        quizRes.value.docs.map((d) => ({
           id: d.id,
           ...(d.data() as Omit<Quiz, 'id'>),
         }))
       );
+    } else {
+      reportFailure('quizzes', quizRes.reason);
+    }
+
+    if (attemptRes.status === 'fulfilled') {
       setMyAttempts(
-        attemptSnap.docs.map((d) => ({
+        attemptRes.value.docs.map((d) => ({
           id: d.id,
           ...(d.data() as Omit<QuizAttempt, 'id'>),
         }))
       );
-    } catch (err) {
-      try {
-        handleFirestoreError(err, OperationType.LIST, 'student-collections');
-      } catch {
-        notify(formatFriendlyFirestoreError(err), 'error');
-      }
+    } else {
+      reportFailure('quizAttempts', attemptRes.reason);
     }
-  }, [notify]);
+  }, [loadMaterialsForCourses, notify]);
 
   // ─── Load staff/admin data ───
   const loadStaffData = useCallback(async (adminFlag: boolean) => {

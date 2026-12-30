@@ -32,6 +32,40 @@ const PASSCODE_SALT = 'jeb2027-admin-gate-v1:';
 const DEFAULT_PASSCODE_HASH =
   '4478674ec1e61f67da7549223513a2f74d0c135c271b0d8899ac938db3da3b20';
 
+export const OFFICIAL_HD_LOGO_PATH = `${import.meta.env.BASE_URL}assets/logo-missoes-hd.png`;
+
+const LEGACY_LOGO_PATHS = new Set([
+  '/assets/logo-missoes.png',
+  '/assets/logo-missoes-transparent.png',
+  '/assets/logo-missoes-hd.png',
+  './assets/logo-missoes.png',
+  './assets/logo-missoes-transparent.png',
+  './assets/logo-missoes-hd.png',
+]);
+
+/**
+ * Resolves local logo/image URLs safely against Vite's BASE_URL so logos work
+ * identically in preview, custom root domain (jornada2027.online), and subpaths.
+ */
+export function resolveAssetUrl(raw: string | undefined): string {
+  const trimmed = raw?.trim() || '';
+  if (!trimmed || LEGACY_LOGO_PATHS.has(trimmed)) {
+    return OFFICIAL_HD_LOGO_PATH;
+  }
+  if (
+    trimmed.startsWith('data:') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('blob:')
+  ) {
+    return trimmed;
+  }
+  if (trimmed.startsWith('/')) {
+    return `${import.meta.env.BASE_URL}${trimmed.slice(1)}`;
+  }
+  return trimmed;
+}
+
 export const DEFAULT_SITE_CONFIG: SiteConfig = {
   version: 1,
   hero: {
@@ -46,7 +80,7 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
     quote:
       '“Quão formosos são os pés dos que anunciam a paz, dos que anunciam coisas boas!”',
     quoteRef: 'Romanos 10.15 · Secretaria de Missões',
-    logoUrl: '/assets/logo-missoes-hd.png',
+    logoUrl: OFFICIAL_HD_LOGO_PATH,
     logoAlt: 'Logotipo oficial da Secretaria de Missões — Romanos 10.15',
   },
   specs: [
@@ -261,7 +295,7 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
   },
   footer: {
     showLogo: true,
-    logoUrl: '/assets/logo-missoes-hd.png',
+    logoUrl: OFFICIAL_HD_LOGO_PATH,
     logoAlt: 'Logotipo oficial da Secretaria de Missões',
     title: '1ª Jornada de Estudo Bíblico 2027',
     description:
@@ -322,10 +356,7 @@ export function mergeSiteConfig(partial: Partial<SiteConfig> | null | undefined)
   mergedHero.title = normalizeHeroTitleOrdinal(
     mergedHero.title || DEFAULT_SITE_CONFIG.hero.title
   );
-  mergedHero.logoUrl =
-    mergedHero.logoUrl === '/assets/logo-missoes-transparent.png'
-      ? '/assets/logo-missoes-hd.png'
-      : mergedHero.logoUrl || DEFAULT_SITE_CONFIG.hero.logoUrl;
+  mergedHero.logoUrl = resolveAssetUrl(mergedHero.logoUrl);
 
   return {
     version: Number(partial.version) || 1,
@@ -395,10 +426,7 @@ export function mergeSiteConfig(partial: Partial<SiteConfig> | null | undefined)
     footer: {
       ...DEFAULT_SITE_CONFIG.footer,
       ...(partial.footer || {}),
-      logoUrl:
-        partial.footer?.logoUrl === '/assets/logo-missoes-transparent.png'
-          ? '/assets/logo-missoes-hd.png'
-          : partial.footer?.logoUrl || DEFAULT_SITE_CONFIG.footer.logoUrl,
+      logoUrl: resolveAssetUrl(partial.footer?.logoUrl),
       navLinks:
         Array.isArray(partial.footer?.navLinks) &&
         partial.footer.navLinks.length > 0

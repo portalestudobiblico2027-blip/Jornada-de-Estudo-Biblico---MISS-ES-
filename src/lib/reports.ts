@@ -1,4 +1,5 @@
 import { jsPDF } from 'jspdf';
+import { OFFICIAL_HD_LOGO_PATH } from './siteConfig';
 import type {
   Course,
   Doubt,
@@ -374,7 +375,7 @@ export function exportReportToXls(
 
 async function loadTransparentLogoDataUrl(): Promise<string | null> {
   try {
-    const res = await fetch('/assets/logo-missoes-hd.png');
+    const res = await fetch(OFFICIAL_HD_LOGO_PATH);
     if (!res.ok) return null;
     const blob = await res.blob();
     return await new Promise<string | null>((resolve) => {
