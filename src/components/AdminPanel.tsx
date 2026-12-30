@@ -926,12 +926,22 @@ export function AdminPanel({
               <div className="px-4 py-2.5 bg-[#FAF4E6] border border-[#E5C170]/60 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[#46534C]">
                 <span className="flex items-center gap-2">
                   <Cloud className="w-4 h-4 text-[#9A6F1C] shrink-0" aria-hidden="true" />
-                  <span>
-                    Edições da página e backups locais estão liberados. Conecte a
-                    conta Google da equipe (basta conectar uma vez por navegador)
-                    para sincronizar com a nuvem e gerenciar inscrições, dúvidas e
-                    avaliações em todos os dispositivos.
-                  </span>
+                  {user ? (
+                    <span>
+                      Você está conectado como{' '}
+                      <strong className="text-[#17201B]">{user.email}</strong>, mas
+                      esta conta não possui permissão de equipe. Troque para a
+                      conta oficial (<strong className="text-[#17201B]">portal.estudobiblico2027@gmail.com</strong>)
+                      ou peça liberação na aba Equipe para sincronizar com a nuvem.
+                    </span>
+                  ) : (
+                    <span>
+                      Edições da página e backups locais estão liberados. Conecte a
+                      conta Google da equipe (basta conectar uma vez por navegador e
+                      endereço) para sincronizar com a nuvem e gerenciar inscrições,
+                      dúvidas e avaliações em todos os dispositivos.
+                    </span>
+                  )}
                 </span>
                 <button
                   type="button"
@@ -939,7 +949,11 @@ export function AdminPanel({
                   onClick={() => void onSignIn()}
                   className="px-3 py-1.5 font-semibold text-[#0E281C] bg-[#D4A94E] hover:bg-[#E0B962] disabled:opacity-60 rounded-md whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  {authSigningIn ? 'Conectando…' : 'Conectar Google'}
+                  {authSigningIn
+                    ? 'Conectando…'
+                    : user
+                    ? 'Trocar conta Google'
+                    : 'Conectar Google'}
                 </button>
               </div>
               {authError && (

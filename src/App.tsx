@@ -180,7 +180,8 @@ function PortalShell() {
 
   const isAdmin =
     Boolean(user?.emailVerified) &&
-    (user?.email === BOOTSTRAPPED_ADMIN_EMAIL || role === 'administrador');
+    (user?.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase() ||
+      role === 'administrador');
   const isStaff = isAdmin || (Boolean(user?.emailVerified) && role === 'instrutor');
 
   // Effective datasets: real Firestore records always take priority; simulated data fills empty modules for full evaluation
@@ -363,7 +364,10 @@ function PortalShell() {
       }
     }
 
-    if (u.emailVerified && u.email === BOOTSTRAPPED_ADMIN_EMAIL) {
+    if (
+      u.emailVerified &&
+      u.email?.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase()
+    ) {
       return 'administrador';
     }
 
@@ -576,7 +580,8 @@ function PortalShell() {
         await loadStudentData(currentUser);
         const adminNow =
           currentUser.emailVerified &&
-          (currentUser.email === BOOTSTRAPPED_ADMIN_EMAIL ||
+          (currentUser.email?.toLowerCase() ===
+            BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase() ||
             resolvedRole === 'administrador');
         const staffNow =
           adminNow ||

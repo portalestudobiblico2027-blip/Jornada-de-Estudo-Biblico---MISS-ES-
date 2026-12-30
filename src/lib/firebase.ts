@@ -1,9 +1,7 @@
 import { initializeApp } from 'firebase/app';
 import {
-  browserLocalPersistence,
   getAuth,
   GoogleAuthProvider,
-  setPersistence,
   signInWithPopup,
   signOut,
   type User,
@@ -22,12 +20,6 @@ const app = initializeApp(firebaseConfig);
 export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 export const auth = getAuth(app);
 auth.languageCode = 'pt-BR';
-
-// Keep Google login persisted across refreshes/restarts so users only connect once per browser/device.
-// Must run at module init (NOT awaited before signInWithPopup) to preserve browser popup user-gesture checks.
-void setPersistence(auth, browserLocalPersistence).catch(() => {
-  // Ignore when browser blocks persistent storage
-});
 
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
