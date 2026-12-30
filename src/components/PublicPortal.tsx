@@ -9,6 +9,7 @@ import {
   updateDoc,
 } from 'firebase/firestore';
 import {
+  AlertCircle,
   ArrowRight,
   BookOpen,
   Calendar,
@@ -69,6 +70,8 @@ interface PublicPortalProps {
   loadingData: boolean;
   onSelectCourse: (courseId: string) => void;
   onSignIn: () => Promise<void>;
+  authSigningIn?: boolean;
+  authError?: string | null;
   onNavigateView: (view: ActiveView) => void;
   onOpenLgpd: () => void;
   onRegistrationCreated: (created?: Registration) => Promise<void>;
@@ -208,6 +211,8 @@ export function PublicPortal({
   loadingData,
   onSelectCourse,
   onSignIn,
+  authSigningIn = false,
+  authError = null,
   onNavigateView,
   onOpenLgpd,
   onRegistrationCreated,
@@ -1525,18 +1530,30 @@ export function PublicPortal({
                       Passo 1 · Identificação
                     </p>
                     {!user ? (
-                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-[#FAF9F6] border border-[#E3E0D8] rounded-xl p-4">
-                        <p className="text-sm text-[#46534C]">
-                          Entre com sua conta Google para vincular a inscrição à
-                          sua Área do Aluno.
-                        </p>
-                        <button
-                          type="button"
-                          onClick={() => void onSignIn()}
-                          className="px-5 py-2.5 text-sm font-semibold text-white bg-[#1B5E3C] hover:bg-[#14492E] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                        >
-                          Entrar com o Google
-                        </button>
+                      <div className="space-y-3">
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-[#FAF9F6] border border-[#E3E0D8] rounded-xl p-4">
+                          <p className="text-sm text-[#46534C]">
+                            Entre com sua conta Google para vincular a inscrição à
+                            sua Área do Aluno.
+                          </p>
+                          <button
+                            type="button"
+                            disabled={authSigningIn}
+                            onClick={() => void onSignIn()}
+                            className="px-5 py-2.5 text-sm font-semibold text-white bg-[#1B5E3C] hover:bg-[#14492E] disabled:opacity-60 rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                          >
+                            {authSigningIn ? 'Conectando…' : 'Entrar com o Google'}
+                          </button>
+                        </div>
+                        {authError && (
+                          <div
+                            role="alert"
+                            className="bg-[#FEF2F2] border border-[#FECACA] rounded-xl px-4 py-3 text-xs sm:text-sm text-[#991B1B] flex items-start gap-2"
+                          >
+                            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" aria-hidden="true" />
+                            <span>{authError}</span>
+                          </div>
+                        )}
                       </div>
                     ) : (
                       <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-[#46534C] bg-[#ECF4EF] border border-[#1B5E3C]/15 rounded-xl px-4 py-3">

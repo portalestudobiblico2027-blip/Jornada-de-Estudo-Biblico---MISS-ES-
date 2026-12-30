@@ -121,6 +121,8 @@ interface AdminPanelProps {
   onImportBackupPayload: (payload: BackupPayload) => Promise<void>;
   onExitAdmin: () => void;
   onSignIn: () => Promise<void>;
+  authSigningIn?: boolean;
+  authError?: string | null;
   onNavigateView: (view: ActiveView) => void;
   onRefreshAll: () => Promise<void>;
   onNotify: (msg: string, tone?: 'success' | 'error') => void;
@@ -154,6 +156,8 @@ export function AdminPanel({
   onImportBackupPayload,
   onExitAdmin,
   onSignIn,
+  authSigningIn = false,
+  authError = null,
   onNavigateView,
   onRefreshAll,
   onNotify,
@@ -918,22 +922,34 @@ export function AdminPanel({
           </div>
 
           {!isStaff && (
-            <div className="mt-3 px-4 py-2.5 bg-[#FAF4E6] border border-[#E5C170]/60 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[#46534C]">
-              <span className="flex items-center gap-2">
-                <Cloud className="w-4 h-4 text-[#9A6F1C] shrink-0" aria-hidden="true" />
-                <span>
-                  Edições da página e backups locais estão liberados. Conecte a
-                  conta Google da equipe para sincronizar também com o banco de
-                  dados em nuvem e gerenciar inscrições e dúvidas.
+            <div className="mt-3 space-y-2">
+              <div className="px-4 py-2.5 bg-[#FAF4E6] border border-[#E5C170]/60 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[#46534C]">
+                <span className="flex items-center gap-2">
+                  <Cloud className="w-4 h-4 text-[#9A6F1C] shrink-0" aria-hidden="true" />
+                  <span>
+                    Edições da página e backups locais estão liberados. Conecte a
+                    conta Google da equipe (basta conectar uma vez por navegador)
+                    para sincronizar com a nuvem e gerenciar inscrições, dúvidas e
+                    avaliações em todos os dispositivos.
+                  </span>
                 </span>
-              </span>
-              <button
-                type="button"
-                onClick={() => void onSignIn()}
-                className="px-3 py-1.5 font-semibold text-[#0E281C] bg-[#D4A94E] hover:bg-[#E0B962] rounded-md whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                Conectar Google
-              </button>
+                <button
+                  type="button"
+                  disabled={authSigningIn}
+                  onClick={() => void onSignIn()}
+                  className="px-3 py-1.5 font-semibold text-[#0E281C] bg-[#D4A94E] hover:bg-[#E0B962] disabled:opacity-60 rounded-md whitespace-nowrap shrink-0 cursor-pointer"
+                >
+                  {authSigningIn ? 'Conectando…' : 'Conectar Google'}
+                </button>
+              </div>
+              {authError && (
+                <div
+                  role="alert"
+                  className="px-4 py-2.5 bg-[#FEF2F2] border border-[#FECACA] rounded-lg text-xs text-[#991B1B]"
+                >
+                  {authError}
+                </div>
+              )}
             </div>
           )}
         </div>

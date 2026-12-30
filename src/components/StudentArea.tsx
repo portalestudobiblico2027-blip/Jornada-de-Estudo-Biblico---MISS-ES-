@@ -71,6 +71,8 @@ interface StudentAreaProps {
   quizzes: Quiz[];
   attempts: QuizAttempt[];
   onSignIn: () => Promise<void>;
+  authSigningIn?: boolean;
+  authError?: string | null;
   onSignOut: () => Promise<void>;
   onNavigateView: (view: ActiveView) => void;
   onJumpToRegister: () => void;
@@ -116,6 +118,8 @@ export function StudentArea({
   quizzes,
   attempts,
   onSignIn,
+  authSigningIn = false,
+  authError = null,
   onSignOut,
   onNavigateView,
   onJumpToRegister,
@@ -276,13 +280,26 @@ export function StudentArea({
             baixar as apostilas em PDF, acompanhar o mural de avisos, enviar
             dúvidas e registrar suas avaliações.
           </p>
+          {authError && (
+            <div
+              role="alert"
+              className="mt-6 text-left bg-[#FEF2F2] border border-[#FECACA] rounded-xl px-4 py-3.5 text-sm text-[#991B1B] flex items-start gap-2.5 max-w-lg mx-auto"
+            >
+              <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" aria-hidden="true" />
+              <div className="space-y-1">
+                <p className="font-semibold">Não foi possível entrar com o Google</p>
+                <p className="leading-snug text-[#7F1D1D]">{authError}</p>
+              </div>
+            </div>
+          )}
           <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
             <button
               type="button"
+              disabled={authSigningIn}
               onClick={() => void onSignIn()}
-              className="px-6 py-3 text-sm font-medium text-white bg-[#1B5E3C] hover:bg-[#14492E] rounded-lg transition-colors cursor-pointer"
+              className="px-6 py-3 text-sm font-medium text-white bg-[#1B5E3C] hover:bg-[#14492E] disabled:opacity-60 rounded-lg transition-colors cursor-pointer"
             >
-              Entrar com Google
+              {authSigningIn ? 'Conectando ao Google…' : 'Entrar com Google'}
             </button>
             <button
               type="button"
@@ -292,6 +309,9 @@ export function StudentArea({
               Voltar ao portal
             </button>
           </div>
+          <p className="mt-5 text-xs text-[#66736C] max-w-md mx-auto">
+            Você precisa entrar apenas uma vez por navegador ou dispositivo. Sua sessão permanece conectada até clicar em Sair.
+          </p>
         </div>
       </main>
     );

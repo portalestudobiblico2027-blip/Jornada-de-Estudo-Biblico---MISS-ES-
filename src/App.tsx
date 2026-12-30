@@ -20,6 +20,7 @@ import {
   BOOTSTRAPPED_ADMIN_EMAIL,
   clampStr,
   db,
+  formatFriendlyAuthError,
   formatFriendlyFirestoreError,
   handleFirestoreError,
   signInWithGoogle,
@@ -122,6 +123,9 @@ function PortalShell() {
   const [authReady, setAuthReady] = useState(false);
   const [user, setUser] = useState<User | null>(null);
   const [role, setRole] = useState<UserRoleType>('aluno');
+  const [authSigningIn, setAuthSigningIn] = useState(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const signingInRef = useRef(false);
 
   // Data state
   const [loadingPublic, setLoadingPublic] = useState(true);
@@ -233,7 +237,8 @@ function PortalShell() {
 
   useEffect(() => {
     if (!toast) return;
-    const t = setTimeout(() => setToast(null), 5000);
+    const duration = toast.tone === 'error' ? 9000 : 5000;
+    const t = setTimeout(() => setToast(null), duration);
     return () => clearTimeout(t);
   }, [toast]);
 
@@ -542,6 +547,9 @@ function PortalShell() {
     const unsubscribe = onAuthStateChanged(auth, (currentUser) => {
       setUser(currentUser);
       setAuthReady(true);
+      if (currentUser) {
+        setAuthError(null);
+      }
 
       if (!currentUser) {
         setRole('aluno');
@@ -623,11 +631,22 @@ function PortalShell() {
   );
 
   const handleSignIn = async () => {
+    if (signingInRef.current) return;
+    signingInRef.current = true;
+    setAuthSigningIn(true);
+    setAuthError(null);
     try {
-      await signInWithGoogle();
+      const signedInUser = await signInWithGoogle();
+      setUser(signedInUser);
+      setAuthReady(true);
       notify('Sessão iniciada com sucesso.', 'success');
     } catch (err) {
-      notify(formatFriendlyFirestoreError(err), 'error');
+      const message = formatFriendlyAuthError(err);
+      setAuthError(message);
+      notify(message, 'error');
+    } finally {
+      signingInRef.current = false;
+      setAuthSigningIn(false);
     }
   };
 
@@ -943,6 +962,8 @@ function PortalShell() {
             quizzes={effectiveActiveQuizzes}
             attempts={myAttempts}
             onSignIn={handleSignIn}
+            authSigningIn={authSigningIn}
+            authError={authError}
             onSignOut={handleSignOut}
             onNavigateView={handleRequestNavigateView}
             onJumpToRegister={() => handleJumpSection('inscricao')}
@@ -984,6 +1005,8 @@ function PortalShell() {
             onImportBackupPayload={handleImportBackupPayload}
             onExitAdmin={handleExitAdmin}
             onSignIn={handleSignIn}
+            authSigningIn={authSigningIn}
+            authError={authError}
             onNavigateView={handleRequestNavigateView}
             onRefreshAll={refreshAll}
             onNotify={notify}
@@ -1009,6 +1032,8 @@ function PortalShell() {
             loadingData={loadingPublic}
             onSelectCourse={setSelectedCourseId}
             onSignIn={handleSignIn}
+            authSigningIn={authSigningIn}
+            authError={authError}
             onNavigateView={handleRequestNavigateView}
             onOpenLgpd={() => setLgpdOpen(true)}
             onRegistrationCreated={handleRegistrationCreated}
