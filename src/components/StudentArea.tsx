@@ -19,6 +19,7 @@ import {
   Eye,
   FileText,
   HelpCircle,
+  Lock,
   LogOut,
   MessageSquare,
   Pin,
@@ -28,6 +29,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { SpecialMaterialRequestModal } from './SpecialMaterialRequestModal';
 import {
   clampStr,
   db,
@@ -129,6 +131,9 @@ export function StudentArea({
   const [previewMaterial, setPreviewMaterial] = useState<StudyMaterial | null>(
     null
   );
+  const [requestMaterial, setRequestMaterial] = useState<StudyMaterial | null>(
+    null
+  );
   const [previewBlobUrl, setPreviewBlobUrl] = useState<string | null>(null);
   const [previewMode, setPreviewMode] = useState<'reading' | 'pdf'>('reading');
 
@@ -188,10 +193,30 @@ export function StudentArea({
     };
   }, [previewMaterial]);
 
-  const activeRegistrations = useMemo(
-    () => registrations.filter((r) => r.status !== 'Cancelada'),
-    [registrations]
-  );
+  const activeRegistrations = useMemo(() => {
+    const byCourse = new Map<string, Registration>();
+    for (const reg of registrations) {
+      if (reg.status === 'Cancelada') continue;
+      const existing = byCourse.get(reg.courseId);
+      if (!existing || (existing.status !== 'Confirmada' && reg.status === 'Confirmada')) {
+        byCourse.set(reg.courseId, reg);
+      }
+    }
+    return Array.from(byCourse.values());
+  }, [registrations]);
+
+  const enrolledCourseIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const reg of registrations) {
+      if (reg.status === 'Confirmada') {
+        ids.add(reg.courseId);
+      }
+    }
+    return ids;
+  }, [registrations]);
+
+  const canAccessMaterial = (material: StudyMaterial): boolean =>
+    isStaff || enrolledCourseIds.has(material.courseId);
 
   const filteredMaterials = useMemo(() => {
     const q = pdfQuery.trim().toLowerCase();
@@ -272,7 +297,25 @@ export function StudentArea({
     );
   }
 
+  const handleOpenPreview = (material: StudyMaterial) => {
+    if (!canAccessMaterial(material)) {
+      onNotify(
+        'Este material está INDISPONÍVEL. Faça sua matrícula neste curso ou envie um pedido especial.',
+        'error'
+      );
+      return;
+    }
+    setPreviewMaterial(material);
+  };
+
   const handleDownloadPdf = async (material: StudyMaterial) => {
+    if (!canAccessMaterial(material)) {
+      onNotify(
+        'Este arquivo PDF está INDISPONÍVEL. É necessário estar matriculado neste curso ou solicitar liberação especial.',
+        'error'
+      );
+      return;
+    }
     try {
       downloadMaterialPdf(material);
       if (user.emailVerified && !isDemoId(material.id)) {
@@ -408,8 +451,8 @@ export function StudentArea({
       });
       onNotify(
         passed
-          ? `Avaliação concluída (${score}%) — resultado simulado exibido com comentários bíblicos.`
-          : `Tentativa simulada (${score}%). Revise os comentários bíblicos abaixo.`,
+          ? `Avaliação concluída com ${score}% de aprovação!`
+          : `Avaliação registrada (${score}%). Continue revisando o módulo.`,
         'success'
       );
       return;
@@ -441,8 +484,8 @@ export function StudentArea({
       await onRefreshStudentData();
       onNotify(
         passed
-          ? `Parabéns! Você atingiu ${score}% na avaliação.`
-          : `Tentativa registrada (${score}%). Revise os comentários bíblicos e tente novamente.`,
+          ? `Parabéns! Avaliação concluída com ${score}%.`
+          : `Tentativa registrada com ${score}%. Continue estudando o módulo.`,
         'success'
       );
     } catch (err) {
@@ -493,6 +536,14 @@ export function StudentArea({
               <span>Painel Administrativo</span>
             </button>
           )}
+          <button
+            type="button"
+            onClick={() => onNavigateView('guide')}
+            className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-[#1B5E3C] bg-[#ECF4EF] border border-[#1B5E3C]/20 hover:bg-[#DFECE4] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <BookOpen className="w-4 h-4" aria-hidden="true" />
+            <span>Manual de Uso</span>
+          </button>
           <button
             type="button"
             onClick={() => void onSignOut()}
@@ -625,7 +676,9 @@ export function StudentArea({
                           <span>{reg.status}</span>
                         </p>
                         <h3 className="mt-2 font-editorial text-xl font-semibold text-[#17201B]">
-                          {reg.courseTitle}
+                          {reg.courseTitle ||
+                            courses.find((c) => c.id === reg.courseId)?.title ||
+                            'Curso da Jornada 2027'}
                         </h3>
                         <p className="mt-2 text-xs text-[#46534C] tabular-nums">
                           {courseMaterials}{' '}
@@ -729,19 +782,27 @@ export function StudentArea({
                   }}
                 />
               </div>
-              {attempts.slice(0, 3).map((att) => (
-                <div
-                  key={att.id}
-                  className="flex items-center justify-between py-2 border-t border-[#E3E0D8] text-xs"
-                >
-                  <span className="text-[#17201B] truncate pr-3">
-                    {att.quizTitle}
-                  </span>
-                  <span className="font-mono font-semibold text-[#1B5E3C] tabular-nums shrink-0">
-                    {att.score}%
-                  </span>
-                </div>
-              ))}
+              {attempts.slice(0, 3).map((att) => {
+                const matchedQuiz = quizzes.find((q) => q.id === att.quizId);
+                return (
+                  <div
+                    key={att.id}
+                    className="flex items-center justify-between py-2 border-t border-[#E3E0D8] text-xs gap-2"
+                  >
+                    <span className="text-[#17201B] truncate pr-2">
+                      {matchedQuiz ? `Módulo ${matchedQuiz.moduleNumber} · ` : ''}
+                      {att.quizTitle}
+                      <span className="text-[#66736C] ml-1.5 tabular-nums">
+                        ({att.totalQuestions}{' '}
+                        {att.totalQuestions === 1 ? 'questão' : 'questões'})
+                      </span>
+                    </span>
+                    <span className="font-mono font-semibold text-[#1B5E3C] tabular-nums shrink-0">
+                      {att.score}%
+                    </span>
+                  </div>
+                );
+              })}
             </div>
           </section>
         </div>
@@ -791,65 +852,105 @@ export function StudentArea({
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-              {filteredMaterials.map((mat) => (
-                <article
-                  key={mat.id}
-                  className="bg-white border border-[#E3E0D8] rounded-xl p-6 flex flex-col justify-between gap-4"
-                >
-                  <div>
-                    <p className="text-xs text-[#66736C] flex flex-wrap items-center gap-x-2 gap-y-1">
-                      <span className="font-medium text-[#9A6F1C] tabular-nums">
-                        Módulo {mat.moduleNumber}
-                      </span>
-                      <span aria-hidden="true">·</span>
-                      <span className="tabular-nums">{mat.pages} págs.</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="tabular-nums">{mat.fileSizeLabel}</span>
-                    </p>
-                    <h3 className="mt-2 font-editorial text-xl font-semibold text-[#17201B]">
-                      {mat.title}
-                    </h3>
-                    <p className="mt-1 text-xs font-medium text-[#1B5E3C]">
-                      {mat.courseTitle} — {mat.moduleTitle}
-                    </p>
-                    {mat.description && (
-                      <p className="mt-3 text-sm leading-relaxed text-[#46534C]">
-                        {mat.description}
+              {filteredMaterials.map((mat) => {
+                const allowed = canAccessMaterial(mat);
+                return (
+                  <article
+                    key={mat.id}
+                    className={`bg-white border rounded-xl p-6 flex flex-col justify-between gap-4 ${
+                      allowed ? 'border-[#E3E0D8]' : 'border-[#E3E0D8] bg-[#FCFBFA]'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <p className="text-xs text-[#66736C] flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span className="font-medium text-[#9A6F1C] tabular-nums">
+                            Módulo {mat.moduleNumber}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="tabular-nums">{mat.pages} págs.</span>
+                          <span aria-hidden="true">·</span>
+                          <span className="tabular-nums">{mat.fileSizeLabel}</span>
+                        </p>
+                        {!allowed && (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-md border border-[#CBD5E1] bg-[#F1F5F9] text-[#475569] text-[10px] font-semibold tracking-wider uppercase shrink-0">
+                            <Lock className="w-3 h-3" aria-hidden="true" />
+                            <span>INDISPONÍVEL</span>
+                          </span>
+                        )}
+                      </div>
+                      <h3 className="mt-2 font-editorial text-xl font-semibold text-[#17201B]">
+                        {mat.title}
+                      </h3>
+                      <p className="mt-1 text-xs font-medium text-[#1B5E3C]">
+                        {mat.courseTitle} — {mat.moduleTitle}
                       </p>
-                    )}
-                    {mat.scriptureRef && (
-                      <p className="mt-2 text-xs italic text-[#66736C]">
-                        Texto-base: {mat.scriptureRef}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="pt-4 border-t border-[#E3E0D8] flex flex-wrap items-center justify-between gap-3">
-                    <span className="text-xs text-[#66736C] tabular-nums">
-                      {mat.downloadsCount}{' '}
-                      {mat.downloadsCount === 1 ? 'download' : 'downloads'}
-                    </span>
-                    <div className="flex items-center gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setPreviewMaterial(mat)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#17201B] bg-[#F2F0EA] hover:bg-[#E3E0D8] rounded-lg transition-colors cursor-pointer"
-                      >
-                        <Eye className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Visualizar</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => void handleDownloadPdf(mat)}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#1B5E3C] hover:bg-[#14492E] rounded-lg transition-colors cursor-pointer"
-                      >
-                        <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                        <span>Baixar PDF</span>
-                      </button>
+                      {mat.description && (
+                        <p className="mt-3 text-sm leading-relaxed text-[#46534C]">
+                          {mat.description}
+                        </p>
+                      )}
+                      {mat.scriptureRef && (
+                        <p className="mt-2 text-xs italic text-[#66736C]">
+                          Texto-base: {mat.scriptureRef}
+                        </p>
+                      )}
                     </div>
-                  </div>
-                </article>
-              ))}
+
+                    <div className="pt-4 border-t border-[#E3E0D8] flex flex-wrap items-center justify-between gap-3">
+                      {allowed ? (
+                        <>
+                          <span className="text-xs text-[#66736C] tabular-nums">
+                            {mat.downloadsCount}{' '}
+                            {mat.downloadsCount === 1 ? 'download' : 'downloads'}
+                          </span>
+                          <div className="flex items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => handleOpenPreview(mat)}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#17201B] bg-[#F2F0EA] hover:bg-[#E3E0D8] rounded-lg transition-colors cursor-pointer"
+                            >
+                              <Eye className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Visualizar</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void handleDownloadPdf(mat)}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-white bg-[#1B5E3C] hover:bg-[#14492E] rounded-lg transition-colors cursor-pointer"
+                            >
+                              <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Baixar PDF</span>
+                            </button>
+                          </div>
+                        </>
+                      ) : (
+                        <div className="w-full space-y-2.5">
+                          <p className="text-[11px] text-[#66736C]">
+                            Exclusivo para alunos matriculados neste curso.
+                          </p>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <button
+                              type="button"
+                              onClick={() => setRequestMaterial(mat)}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#9A6F1C] bg-[#FAF4E6] border border-[#D4A94E]/60 hover:bg-[#F3E8CE] rounded-lg transition-colors cursor-pointer"
+                            >
+                              <Lock className="w-3.5 h-3.5" aria-hidden="true" />
+                              <span>Solicitar material (PDF)</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={onJumpToRegister}
+                              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium text-[#1B5E3C] bg-[#ECF4EF] hover:bg-[#dcebe2] rounded-lg transition-colors cursor-pointer"
+                            >
+                              <span>Inscrever-se</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
             </div>
           )}
         </div>
@@ -1134,61 +1235,37 @@ export function StudentArea({
               {quizResult ? (
                 <div className="mt-6 space-y-6">
                   <div
-                    className={`rounded-xl p-6 text-center border ${
+                    className={`rounded-xl p-7 text-center border ${
                       quizResult.passed
                         ? 'bg-[#ECF4EF] border-[#1B5E3C]/20'
                         : 'bg-[#FAF4E6] border-[#9A6F1C]/25'
                     }`}
                   >
-                    <p className="text-xs font-semibold uppercase tracking-wider text-[#46534C]">
-                      {quizResult.passed
-                        ? 'Aprovado no questionário'
-                        : 'Continue estudando'}
+                    <p className="text-xs font-semibold uppercase tracking-wider text-[#9A6F1C]">
+                      Módulo {activeQuiz.moduleNumber} · {activeQuiz.courseTitle}
                     </p>
-                    <p className="font-editorial text-5xl font-semibold text-[#17201B] mt-2 tabular-nums">
+                    <p className="font-editorial text-xl font-semibold text-[#17201B] mt-1">
+                      {activeQuiz.title}
+                    </p>
+                    <p className="font-editorial text-5xl font-semibold text-[#17201B] mt-4 tabular-nums">
                       {quizResult.score}%
                     </p>
-                    <p className="text-sm text-[#46534C] mt-2 tabular-nums">
-                      Você acertou {quizResult.correctCount} de{' '}
-                      {quizResult.totalQuestions}{' '}
-                      {quizResult.totalQuestions === 1 ? 'questão' : 'questões'}.
+                    <p className="text-xs font-semibold uppercase tracking-wider mt-1.5 text-[#1B5E3C]">
+                      {quizResult.passed
+                        ? 'Aprovado na avaliação'
+                        : 'Abaixo da nota mínima'}
                     </p>
-                  </div>
-
-                  <div className="space-y-4">
-                    <h3 className="font-editorial text-xl font-semibold text-[#17201B]">
-                      Revisão e comentários bíblicos
-                    </h3>
-                    {activeQuiz.questions.map((q, idx) => {
-                      const picked = quizResult.submittedAnswers[idx];
-                      const correct = picked === q.correctIndex;
-                      return (
-                        <div
-                          key={q.id}
-                          className="p-4 bg-[#FAF9F6] border border-[#E3E0D8] rounded-lg space-y-2"
-                        >
-                          <p className="text-sm font-medium text-[#17201B]">
-                            {idx + 1}. {q.prompt}
-                          </p>
-                          <p
-                            className={`text-xs font-medium ${
-                              correct ? 'text-[#1B5E3C]' : 'text-[#991B1B]'
-                            }`}
-                          >
-                            {correct ? 'Resposta correta' : 'Resposta incorreta'} —
-                            Sua resposta: {q.options[picked]}
-                          </p>
-                          {!correct && (
-                            <p className="text-xs text-[#1B5E3C]">
-                              Correta: {q.options[q.correctIndex]}
-                            </p>
-                          )}
-                          <p className="text-xs leading-relaxed text-[#46534C]">
-                            {q.explanation}
-                          </p>
-                        </div>
-                      );
-                    })}
+                    <p className="text-sm text-[#46534C] mt-2 tabular-nums">
+                      {quizResult.totalQuestions}{' '}
+                      {quizResult.totalQuestions === 1
+                        ? 'questão respondida'
+                        : 'questões respondidas'}
+                    </p>
+                    <p className="text-xs text-[#66736C] mt-4 max-w-md mx-auto">
+                      Avaliação registrada com sucesso. As respostas individuais
+                      permanecem visíveis apenas para acompanhamento do instrutor
+                      e da coordenação do curso.
+                    </p>
                   </div>
 
                   <div className="flex flex-wrap gap-3">
@@ -1207,7 +1284,7 @@ export function StudentArea({
                       }}
                       className="px-5 py-2.5 text-sm font-medium text-[#17201B] bg-white border border-[#CDC8BC] rounded-lg cursor-pointer"
                     >
-                      Concluir revisão
+                      Voltar à lista
                     </button>
                   </div>
                 </div>
@@ -1350,37 +1427,48 @@ export function StudentArea({
                     <table className="w-full text-sm text-left min-w-[540px]">
                       <thead className="bg-[#FAF9F6] border-b border-[#E3E0D8] text-xs uppercase tracking-wider text-[#66736C]">
                         <tr>
-                          <th className="px-5 py-3 font-medium">Avaliação</th>
-                          <th className="px-5 py-3 font-medium">Acertos</th>
-                          <th className="px-5 py-3 font-medium">Nota</th>
+                          <th className="px-5 py-3 font-medium">Módulo / Avaliação</th>
+                          <th className="px-5 py-3 font-medium">Respondidas</th>
+                          <th className="px-5 py-3 font-medium">Aprovação</th>
                           <th className="px-5 py-3 font-medium">Resultado</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#E3E0D8]">
-                        {attempts.map((a) => (
-                          <tr key={a.id}>
-                            <td className="px-5 py-3.5 text-[#17201B] font-medium">
-                              {a.quizTitle}
-                            </td>
-                            <td className="px-5 py-3.5 text-[#46534C] tabular-nums">
-                              {a.correctCount}/{a.totalQuestions}
-                            </td>
-                            <td className="px-5 py-3.5 font-mono font-semibold text-[#17201B] tabular-nums">
-                              {a.score}%
-                            </td>
-                            <td className="px-5 py-3.5 text-xs font-medium">
-                              <span
-                                className={
-                                  a.passed
-                                    ? 'text-[#1B5E3C]'
-                                    : 'text-[#9A6F1C]'
-                                }
-                              >
-                                {a.passed ? 'Aprovado' : 'Em revisão'}
-                              </span>
-                            </td>
-                          </tr>
-                        ))}
+                        {attempts.map((a) => {
+                          const matchedQuiz = quizzes.find(
+                            (q) => q.id === a.quizId
+                          );
+                          return (
+                            <tr key={a.id}>
+                              <td className="px-5 py-3.5 text-[#17201B] font-medium">
+                                {matchedQuiz
+                                  ? `Módulo ${matchedQuiz.moduleNumber} · `
+                                  : ''}
+                                {a.quizTitle}
+                              </td>
+                              <td className="px-5 py-3.5 text-[#46534C] tabular-nums">
+                                {a.totalQuestions}{' '}
+                                {a.totalQuestions === 1
+                                  ? 'questão'
+                                  : 'questões'}
+                              </td>
+                              <td className="px-5 py-3.5 font-mono font-semibold text-[#17201B] tabular-nums">
+                                {a.score}%
+                              </td>
+                              <td className="px-5 py-3.5 text-xs font-medium">
+                                <span
+                                  className={
+                                    a.passed
+                                      ? 'text-[#1B5E3C]'
+                                      : 'text-[#9A6F1C]'
+                                  }
+                                >
+                                  {a.passed ? 'Aprovado' : 'Em revisão'}
+                                </span>
+                              </td>
+                            </tr>
+                          );
+                        })}
                       </tbody>
                     </table>
                   </div>
@@ -1391,8 +1479,8 @@ export function StudentArea({
         </div>
       )}
 
-      {/* ─── Modal de Leitura e Visualização de PDF ─── */}
-      {previewMaterial && (
+      {/* ─── Modal de Leitura e Visualização de PDF (restrito a matriculados) ─── */}
+      {previewMaterial && canAccessMaterial(previewMaterial) && (
         <div
           className="fixed inset-0 z-50 bg-[#17201B]/60 backdrop-blur-[2px] flex items-center justify-center p-4"
           role="dialog"
@@ -1588,6 +1676,14 @@ export function StudentArea({
           </div>
         </div>
       )}
+      <SpecialMaterialRequestModal
+        material={requestMaterial}
+        user={user}
+        onClose={() => setRequestMaterial(null)}
+        onSignIn={onSignIn}
+        onSubmitted={onRefreshStudentData}
+        onNotify={onNotify}
+      />
     </main>
   );
 }

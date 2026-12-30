@@ -37,6 +37,7 @@ const ACTION_OPTIONS: { value: FooterLinkAction; label: string }[] = [
   { value: 'section:canal-duvidas', label: 'Seção: Canal de Dúvidas' },
   { value: 'section:duvidas-frequentes', label: 'Seção: Perguntas Frequentes' },
   { value: 'view:student', label: 'Abrir: Área do Aluno' },
+  { value: 'view:guide', label: 'Abrir: Manual de Uso (Guia)' },
   { value: 'modal:lgpd', label: 'Abrir: Privacidade e LGPD' },
   { value: 'url', label: 'Link externo (https:// / mailto: / tel:)' },
 ];

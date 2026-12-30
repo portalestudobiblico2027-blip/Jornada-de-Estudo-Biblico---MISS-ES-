@@ -40,6 +40,7 @@ import {
   saveLocalSiteConfig,
   saveSiteConfigToFirestore,
 } from './lib/siteConfig';
+import { startLiveUpdateWatcher } from './lib/autoSync';
 import {
   DEMO_ANNOUNCEMENTS,
   DEMO_ATTEMPTS,
@@ -73,10 +74,43 @@ import { PublicPortal } from './components/PublicPortal';
 import { StudentArea } from './components/StudentArea';
 import { AdminPanel } from './components/AdminPanel';
 import { AdminAccessModal } from './components/AdminAccessModal';
+import { GuidePage } from './components/GuidePage';
 
 interface ToastState {
   message: string;
   tone: 'success' | 'error';
+}
+
+const DEMO_REGS_STORAGE_KEY = 'jeb2027_demo_regs_v1';
+
+function loadStoredDemoRegistrations(uid: string): Registration[] {
+  if (!uid) return [];
+  try {
+    const raw = localStorage.getItem(DEMO_REGS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as Record<string, Registration[]>;
+    const list = parsed?.[uid];
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveStoredDemoRegistrations(
+  uid: string,
+  regs: Registration[]
+): void {
+  if (!uid) return;
+  try {
+    const raw = localStorage.getItem(DEMO_REGS_STORAGE_KEY);
+    const parsed: Record<string, Registration[]> = raw
+      ? (JSON.parse(raw) as Record<string, Registration[]>)
+      : {};
+    parsed[uid] = regs;
+    localStorage.setItem(DEMO_REGS_STORAGE_KEY, JSON.stringify(parsed));
+  } catch {
+    // Ignore storage quota errors
+  }
 }
 
 function PortalShell() {
@@ -99,6 +133,7 @@ function PortalShell() {
   // Authenticated state
   const [materials, setMaterials] = useState<StudyMaterial[]>([]);
   const [myRegistrations, setMyRegistrations] = useState<Registration[]>([]);
+  const [demoRegistrations, setDemoRegistrations] = useState<Registration[]>([]);
   const [myDoubts, setMyDoubts] = useState<Doubt[]>([]);
   const [activeQuizzes, setActiveQuizzes] = useState<Quiz[]>([]);
   const [myAttempts, setMyAttempts] = useState<QuizAttempt[]>([]);
@@ -115,7 +150,12 @@ function PortalShell() {
   const hasUnsavedChangesRef = useRef(false);
   useEffect(() => {
     hasUnsavedChangesRef.current = hasUnsavedChanges;
+    window.__JEB_HAS_UNSAVED_CHANGES__ = hasUnsavedChanges;
   }, [hasUnsavedChanges]);
+
+  useEffect(() => {
+    return startLiveUpdateWatcher();
+  }, []);
   const [savingAll, setSavingAll] = useState(false);
   const [lastSavedAtIso, setLastSavedAtIso] = useState<string | null>(null);
   const [lastAutoBackupAtIso, setLastAutoBackupAtIso] = useState<string | null>(
@@ -157,6 +197,24 @@ function PortalShell() {
   const effectiveAdminDoubts = allDoubts.length > 0 ? allDoubts : DEMO_DOUBTS;
   const effectiveAdminRegistrations =
     allRegistrations.length > 0 ? allRegistrations : DEMO_REGISTRATIONS;
+  const effectiveStudentRegistrations = (() => {
+    const byKey = new Map<string, Registration>();
+    // Real Firestore registrations always take priority
+    for (const reg of myRegistrations) {
+      const key = reg.status !== 'Cancelada' ? `course:${reg.courseId}` : `id:${reg.id}`;
+      byKey.set(key, reg);
+    }
+    // Include locally saved simulated enrollments for the current student
+    for (const reg of demoRegistrations) {
+      if (user && reg.userId !== user.uid) continue;
+      if (!effectiveCourses.some((c) => c.id === reg.courseId)) continue;
+      const key = reg.status !== 'Cancelada' ? `course:${reg.courseId}` : `id:${reg.id}`;
+      if (!byKey.has(key)) {
+        byKey.set(key, reg);
+      }
+    }
+    return Array.from(byKey.values());
+  })();
   const effectiveAdminAttempts =
     allAttempts.length > 0 ? allAttempts : DEMO_ATTEMPTS;
   const resolvedSelectedCourseId =
@@ -489,6 +547,7 @@ function PortalShell() {
         setRole('aluno');
         setMaterials([]);
         setMyRegistrations([]);
+        setDemoRegistrations([]);
         setMyDoubts([]);
         setActiveQuizzes([]);
         setMyAttempts([]);
@@ -500,6 +559,8 @@ function PortalShell() {
         setRolesList([]);
         return;
       }
+
+      setDemoRegistrations(loadStoredDemoRegistrations(currentUser.uid));
 
       void (async () => {
         const resolvedRole = await resolveRoleAndProfile(currentUser);
@@ -520,6 +581,46 @@ function PortalShell() {
 
     return unsubscribe;
   }, [resolveRoleAndProfile, loadStudentData, loadStaffData]);
+
+  // Ensure student data is freshly hydrated whenever opening Área do Aluno
+  useEffect(() => {
+    if (activeView === 'student' && user) {
+      void loadStudentData(user);
+    }
+  }, [activeView, user, loadStudentData]);
+
+  const handleRegistrationCreated = useCallback(
+    async (created?: Registration) => {
+      if (created && user) {
+        if (
+          created.id.startsWith('demo-') ||
+          created.courseId.startsWith('demo-')
+        ) {
+          setDemoRegistrations((prev) => {
+            const withoutDup = prev.filter(
+              (r) =>
+                !(
+                  r.courseId === created.courseId &&
+                  r.status !== 'Cancelada' &&
+                  created.status !== 'Cancelada'
+                )
+            );
+            const next = [created, ...withoutDup];
+            saveStoredDemoRegistrations(user.uid, next);
+            return next;
+          });
+          return;
+        }
+        // Optimistic update so newly enrolled real course appears immediately
+        setMyRegistrations((prev) => {
+          const withoutDup = prev.filter((r) => r.id !== created.id);
+          return [created, ...withoutDup];
+        });
+      }
+      await refreshAll();
+    },
+    [user, refreshAll]
+  );
 
   const handleSignIn = async () => {
     try {
@@ -835,7 +936,7 @@ function PortalShell() {
             role={role}
             isStaff={isStaff}
             courses={effectiveCourses}
-            registrations={myRegistrations}
+            registrations={effectiveStudentRegistrations}
             announcements={effectiveAnnouncements}
             materials={effectiveMaterials}
             doubts={effectiveStudentDoubts}
@@ -887,6 +988,13 @@ function PortalShell() {
             onRefreshAll={refreshAll}
             onNotify={notify}
           />
+        ) : activeView === 'guide' ? (
+          <GuidePage
+            siteConfig={siteConfig}
+            onNavigateView={handleRequestNavigateView}
+            onJumpSection={handleJumpSection}
+            onNotify={notify}
+          />
         ) : (
           <PublicPortal
             siteConfig={siteConfig}
@@ -896,14 +1004,14 @@ function PortalShell() {
             doubts={effectivePublicDoubts}
             quizzes={effectiveActiveQuizzes}
             user={user}
-            myRegistrations={myRegistrations}
+            myRegistrations={effectiveStudentRegistrations}
             selectedCourseId={resolvedSelectedCourseId}
             loadingData={loadingPublic}
             onSelectCourse={setSelectedCourseId}
             onSignIn={handleSignIn}
             onNavigateView={handleRequestNavigateView}
             onOpenLgpd={() => setLgpdOpen(true)}
-            onRegistrationCreated={refreshAll}
+            onRegistrationCreated={handleRegistrationCreated}
             onAnnouncementViewed={handleAnnouncementViewed}
             isStaff={isStaff}
             onNotify={notify}

@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Menu, X } from 'lucide-react';
 
-export type ActiveView = 'public' | 'student' | 'admin';
+export type ActiveView = 'public' | 'student' | 'admin' | 'guide';
 
 interface HeaderProps {
   activeView: ActiveView;

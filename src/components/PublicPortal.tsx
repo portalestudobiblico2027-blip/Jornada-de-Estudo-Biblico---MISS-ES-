@@ -40,6 +40,8 @@ import {
 import { getTextStyleClass, resolveAssetUrl } from '../lib/siteConfig';
 import { isDemoId } from '../lib/demoData';
 import { downloadMaterialPdf } from '../lib/pdf';
+import { downloadCustomOrDefaultGuidePdf } from '../lib/guidePdf';
+import manualCover3d from '../assets/images/manual_cover_3d_1798608341693.jpg';
 import {
   OperationType,
   type Announcement,
@@ -52,6 +54,7 @@ import {
   type StudyMaterial,
 } from '../types';
 import type { ActiveView } from './Header';
+import { SpecialMaterialRequestModal } from './SpecialMaterialRequestModal';
 
 interface PublicPortalProps {
   siteConfig: SiteConfig;
@@ -68,7 +71,7 @@ interface PublicPortalProps {
   onSignIn: () => Promise<void>;
   onNavigateView: (view: ActiveView) => void;
   onOpenLgpd: () => void;
-  onRegistrationCreated: () => Promise<void>;
+  onRegistrationCreated: (created?: Registration) => Promise<void>;
   onAnnouncementViewed: (id: string) => Promise<void>;
   isStaff: boolean;
   onNotify: (msg: string, tone?: 'success' | 'error') => void;
@@ -220,6 +223,9 @@ export function PublicPortal({
   const [openAnnouncement, setOpenAnnouncement] = useState<Announcement | null>(
     null
   );
+  const [requestMaterial, setRequestMaterial] = useState<StudyMaterial | null>(
+    null
+  );
   const [viewedIds, setViewedIds] = useState<Set<string>>(() => new Set());
   const [copiedProtocol, setCopiedProtocol] = useState(false);
 
@@ -234,6 +240,33 @@ export function PublicPortal({
     courseTitle: string;
   } | null>(null);
   const [formError, setFormError] = useState('');
+  const [downloadingGuide, setDownloadingGuide] = useState(false);
+
+  const guideExportOptions = {
+    instructorName: siteConfig.vision.instructorName,
+    instructorDept: siteConfig.vision.instructorDept,
+    logoUrl: siteConfig.hero.logoUrl,
+    customPdfUrl: siteConfig.journey.manualPdfUrl,
+    customPdfFileName: siteConfig.journey.manualPdfFileName,
+  };
+
+  const handleDownloadGuide = async () => {
+    if (downloadingGuide) return;
+    setDownloadingGuide(true);
+    try {
+      const mode = await downloadCustomOrDefaultGuidePdf(guideExportOptions);
+      onNotify(
+        mode === 'custom'
+          ? 'Manual de Instrução de Uso (PDF) baixado com sucesso.'
+          : 'Manual de Instrução de Uso (PDF) gerado com sucesso.',
+        'success'
+      );
+    } catch {
+      onNotify('Não foi possível baixar o PDF do manual agora.', 'error');
+    } finally {
+      setDownloadingGuide(false);
+    }
+  };
 
   const resolvedFullName = fullName || user?.displayName || '';
 
@@ -294,7 +327,27 @@ export function PublicPortal({
     return doubts.filter((d) => d.status !== 'Respondida');
   }, [doubts, doubtFilter]);
 
+  const enrolledCourseIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const reg of myRegistrations) {
+      if (reg.status === 'Confirmada') {
+        ids.add(reg.courseId);
+      }
+    }
+    return ids;
+  }, [myRegistrations]);
+
+  const canAccessMaterial = (mat: StudyMaterial): boolean =>
+    isStaff || enrolledCourseIds.has(mat.courseId);
+
   const handlePreviewDownloadPdf = (mat: StudyMaterial) => {
+    if (!canAccessMaterial(mat)) {
+      onNotify(
+        'Este arquivo PDF está INDISPONÍVEL. É necessário estar matriculado neste curso ou solicitar liberação especial.',
+        'error'
+      );
+      return;
+    }
     try {
       downloadMaterialPdf(mat);
       onNotify(`Download iniciado: ${mat.title}`, 'success');
@@ -375,12 +428,26 @@ export function PublicPortal({
 
     if (isDemoId(course.id)) {
       const demoProtocol = generateProtocol();
+      const demoReg: Registration = {
+        id: `demo-reg-${course.id}-${Date.now()}`,
+        protocol: demoProtocol,
+        userId: user.uid,
+        courseId: course.id,
+        courseTitle: clampStr(course.title, 140),
+        fullName: cleanName,
+        email: cleanEmail,
+        phone: cleanPhone,
+        ...(cleanChurch ? { church: cleanChurch } : {}),
+        lgpdAccepted: true,
+        status: 'Confirmada',
+      };
+      await onRegistrationCreated(demoReg);
       setConfirmedProtocol({ protocol: demoProtocol, courseTitle: course.title });
       setPhone('');
       setChurch('');
       setLgpdAccepted(false);
       onNotify(
-        `Inscrição simulada concluída! Protocolo ${demoProtocol}.`,
+        `Inscrição confirmada! Protocolo ${demoProtocol}.`,
         'success'
       );
       return;
@@ -389,7 +456,7 @@ export function PublicPortal({
     setSubmitting(true);
     const protocol = generateProtocol();
     try {
-      await addDoc(collection(db, 'registrations'), {
+      const docRef = await addDoc(collection(db, 'registrations'), {
         protocol,
         userId: user.uid,
         courseId: course.id,
@@ -414,11 +481,25 @@ export function PublicPortal({
         }
       }
 
+      const createdReg: Registration = {
+        id: docRef.id,
+        protocol,
+        userId: user.uid,
+        courseId: course.id,
+        courseTitle: clampStr(course.title, 140),
+        fullName: cleanName,
+        email: cleanEmail,
+        phone: cleanPhone,
+        ...(cleanChurch ? { church: cleanChurch } : {}),
+        lgpdAccepted: true,
+        status: 'Confirmada',
+      };
+
       setConfirmedProtocol({ protocol, courseTitle: course.title });
       setPhone('');
       setChurch('');
       setLgpdAccepted(false);
-      await onRegistrationCreated();
+      await onRegistrationCreated(createdReg);
       onNotify(`Inscrição confirmada! Protocolo ${protocol}.`, 'success');
     } catch (err) {
       const msg = formatFriendlyFirestoreError(err);
@@ -650,6 +731,73 @@ export function PublicPortal({
               </div>
             ))}
           </div>
+
+          {siteConfig.journey.showManualCard !== false && (
+            <div className="mt-14 rounded-2xl border border-[#1D4432]/20 bg-[#0E281C] text-[#FAF9F6] overflow-hidden shadow-[0_18px_45px_rgba(14,40,28,0.16)]">
+              <div className="grid grid-cols-1 md:grid-cols-12 items-center gap-6 p-6 sm:p-8">
+                <div className="md:col-span-3 flex justify-center md:justify-start">
+                  <button
+                    type="button"
+                    onClick={() => onNavigateView('guide')}
+                    className="group relative w-32 sm:w-36 aspect-[3/4] rounded-lg overflow-hidden shadow-[0_16px_32px_rgba(0,0,0,0.45)] border border-[#D4A94E]/45 cursor-pointer transition-transform duration-300 hover:-translate-y-1"
+                    aria-label="Abrir Manual de Instrução de Uso"
+                  >
+                    <img
+                      src={manualCover3d}
+                      alt="Capa 3D do Manual de Instrução de Uso"
+                      className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105"
+                    />
+                    <div className="absolute inset-0 bg-gradient-to-t from-[#081A12]/80 via-transparent to-[#081A12]/25" />
+                    <div className="absolute inset-x-0 bottom-0 p-2.5 text-center">
+                      <span className="block text-[9px] font-semibold tracking-[0.18em] uppercase text-[#E5C170]">
+                        Manual Oficial
+                      </span>
+                      <span className="block font-editorial text-xs font-semibold text-white leading-tight mt-0.5">
+                        Guia de Uso
+                      </span>
+                    </div>
+                  </button>
+                </div>
+
+                <div className="md:col-span-9 text-center md:text-left">
+                  <p className="text-[11px] font-semibold tracking-[0.18em] uppercase text-[#E5C170]">
+                    {siteConfig.journey.manualEyebrow ||
+                      'Guia do Participante · Edição 2027'}
+                  </p>
+                  <h3 className="font-editorial text-2xl sm:text-3xl font-semibold text-[#FAF9F6] mt-2 leading-tight">
+                    {siteConfig.journey.manualTitle ||
+                      'Manual de Instrução de Uso do Portal'}
+                  </h3>
+                  <p className="mt-2.5 text-sm sm:text-base text-[#DCE5DF] leading-relaxed max-w-2xl">
+                    {siteConfig.journey.manualDescription ||
+                      'Consulte o passo a passo completo para usar cada seção do portal — Projeto, Cursos, Calendário, Mural e Inscrição — além de todos os recursos da Área do Aluno em leitura prática ou em PDF ilustrado.'}
+                  </p>
+                  <div className="mt-6 flex flex-wrap items-center justify-center md:justify-start gap-3">
+                    <button
+                      type="button"
+                      onClick={() => onNavigateView('guide')}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#D4A94E] hover:bg-[#E0B962] text-[#0E281C] text-sm font-semibold transition-colors cursor-pointer"
+                    >
+                      <BookOpen className="w-4 h-4" aria-hidden="true" />
+                      <span>Abrir Guia Completo</span>
+                      <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void handleDownloadGuide()}
+                      disabled={downloadingGuide}
+                      className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg border border-white/25 bg-white/5 hover:bg-white/10 text-[#FAF9F6] text-sm font-medium transition-colors disabled:opacity-60 cursor-pointer"
+                    >
+                      <Download className="w-4 h-4 text-[#E5C170]" aria-hidden="true" />
+                      <span>
+                        {downloadingGuide ? 'Gerando PDF…' : 'Baixar Manual (PDF)'}
+                      </span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
         </div>
       </section>
 
@@ -1131,42 +1279,71 @@ export function PublicPortal({
                   <span>Apostilas recentes em PDF ({materials.length})</span>
                 </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {materials.slice(0, 4).map((mat) => (
-                    <article
-                      key={mat.id}
-                      className="bg-[#FAF9F6] border border-[#E3E0D8] rounded-xl p-5 flex flex-col justify-between gap-4"
-                    >
-                      <div>
-                        <p className="text-[11px] font-medium text-[#9A6F1C] tabular-nums">
-                          Módulo {mat.moduleNumber} · {mat.pages} págs. · {mat.fileSizeLabel}
-                        </p>
-                        <h3 className="mt-1.5 font-editorial text-lg font-semibold text-[#17201B] leading-snug">
-                          {mat.title}
-                        </h3>
-                        <p className="mt-1 text-xs font-medium text-[#1B5E3C]">
-                          {mat.courseTitle}
-                        </p>
-                        {mat.scriptureRef && (
-                          <p className="mt-2 text-xs italic text-[#66736C]">
-                            Base bíblica: {mat.scriptureRef}
+                  {materials.slice(0, 4).map((mat) => {
+                    const allowed = canAccessMaterial(mat);
+                    return (
+                      <article
+                        key={mat.id}
+                        className="bg-[#FAF9F6] border border-[#E3E0D8] rounded-xl p-5 flex flex-col justify-between gap-4"
+                      >
+                        <div>
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <p className="text-[11px] font-medium text-[#9A6F1C] tabular-nums">
+                              Módulo {mat.moduleNumber} · {mat.pages} págs. · {mat.fileSizeLabel}
+                            </p>
+                            {!allowed && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-[#CBD5E1] bg-[#F1F5F9] text-[#475569] text-[10px] font-semibold tracking-wider uppercase shrink-0">
+                                <Lock className="w-3 h-3" aria-hidden="true" />
+                                <span>INDISPONÍVEL</span>
+                              </span>
+                            )}
+                          </div>
+                          <h3 className="mt-1.5 font-editorial text-lg font-semibold text-[#17201B] leading-snug">
+                            {mat.title}
+                          </h3>
+                          <p className="mt-1 text-xs font-medium text-[#1B5E3C]">
+                            {mat.courseTitle}
                           </p>
-                        )}
-                      </div>
-                      <div className="pt-3 border-t border-[#E3E0D8] flex items-center justify-between gap-2">
-                        <span className="text-[11px] text-[#66736C] tabular-nums">
-                          {mat.downloadsCount} downloads
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handlePreviewDownloadPdf(mat)}
-                          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#1B5E3C] hover:bg-[#14492E] rounded-md transition-colors cursor-pointer"
-                        >
-                          <Download className="w-3.5 h-3.5" aria-hidden="true" />
-                          <span>Baixar PDF</span>
-                        </button>
-                      </div>
-                    </article>
-                  ))}
+                          {mat.scriptureRef && (
+                            <p className="mt-2 text-xs italic text-[#66736C]">
+                              Base bíblica: {mat.scriptureRef}
+                            </p>
+                          )}
+                        </div>
+                        <div className="pt-3 border-t border-[#E3E0D8] flex flex-wrap items-center justify-between gap-2">
+                          {allowed ? (
+                            <>
+                              <span className="text-[11px] text-[#66736C] tabular-nums">
+                                {mat.downloadsCount} downloads
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handlePreviewDownloadPdf(mat)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#1B5E3C] hover:bg-[#14492E] rounded-md transition-colors cursor-pointer"
+                              >
+                                <Download className="w-3.5 h-3.5" aria-hidden="true" />
+                                <span>Baixar PDF</span>
+                              </button>
+                            </>
+                          ) : (
+                            <>
+                              <span className="text-[11px] text-[#66736C]">
+                                Exclusivo para matriculados
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => setRequestMaterial(mat)}
+                                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#9A6F1C] bg-[#FAF4E6] border border-[#D4A94E]/60 hover:bg-[#F3E8CE] rounded-md transition-colors cursor-pointer"
+                              >
+                                <Lock className="w-3 h-3" aria-hidden="true" />
+                                <span>Solicitar PDF</span>
+                              </button>
+                            </>
+                          )}
+                        </div>
+                      </article>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -1745,6 +1922,14 @@ export function PublicPortal({
           </div>
         </div>
       )}
+      <SpecialMaterialRequestModal
+        material={requestMaterial}
+        user={user}
+        onClose={() => setRequestMaterial(null)}
+        onSignIn={onSignIn}
+        onSubmitted={() => onRegistrationCreated()}
+        onNotify={onNotify}
+      />
     </main>
   );
 }

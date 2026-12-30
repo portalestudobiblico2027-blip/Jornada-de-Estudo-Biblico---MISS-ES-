@@ -5,13 +5,32 @@ import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 
-export default defineConfig(() => {
+export default defineConfig(({command}) => {
+  const buildId =
+    command === 'build' ? Date.now().toString(36) : 'dev';
+
   return {
     base: './',
+
+    define: {
+      __APP_BUILD_ID__: JSON.stringify(buildId),
+    },
 
     plugins: [
       react(),
       tailwindcss(),
+      {
+        name: 'version-favicon-html',
+        transformIndexHtml(html: string): string {
+          if (command !== 'build') {
+            return html;
+          }
+          return html.replace(
+            './assets/logo-missoes-hd.png',
+            `./assets/logo-missoes-hd.png?v=${buildId}`
+          );
+        },
+      },
       {
         name: 'copy-unbundled-src-assets',
         apply: 'build',
@@ -29,6 +48,20 @@ export default defineConfig(() => {
           const cnameDest = path.resolve(distDir, 'CNAME');
           if (fs.existsSync(distDir) && fs.existsSync(cnameSrc)) {
             fs.copyFileSync(cnameSrc, cnameDest);
+          }
+          if (fs.existsSync(distDir)) {
+            fs.writeFileSync(
+              path.resolve(distDir, 'version.json'),
+              JSON.stringify(
+                {
+                  buildId,
+                  builtAt: new Date().toISOString(),
+                },
+                null,
+                2
+              ),
+              'utf-8'
+            );
           }
         },
       },

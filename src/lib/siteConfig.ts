@@ -32,7 +32,14 @@ const PASSCODE_SALT = 'jeb2027-admin-gate-v1:';
 const DEFAULT_PASSCODE_HASH =
   '4478674ec1e61f67da7549223513a2f74d0c135c271b0d8899ac938db3da3b20';
 
-export const OFFICIAL_HD_LOGO_PATH = `${import.meta.env.BASE_URL}assets/logo-missoes-hd.png`;
+const BUILD_ASSET_SUFFIX =
+  typeof __APP_BUILD_ID__ === 'string' &&
+  __APP_BUILD_ID__ &&
+  __APP_BUILD_ID__ !== 'dev'
+    ? `?v=${encodeURIComponent(__APP_BUILD_ID__)}`
+    : '';
+
+export const OFFICIAL_HD_LOGO_PATH = `${import.meta.env.BASE_URL}assets/logo-missoes-hd.png${BUILD_ASSET_SUFFIX}`;
 
 const LEGACY_LOGO_PATHS = new Set([
   '/assets/logo-missoes.png',
@@ -44,12 +51,13 @@ const LEGACY_LOGO_PATHS = new Set([
 ]);
 
 /**
- * Resolves local logo/image URLs safely against Vite's BASE_URL so logos work
- * identically in preview, custom root domain (jornada2027.online), and subpaths.
+ * Resolves local logo/image URLs safely against Vite's BASE_URL and current build version
+ * so logos update immediately in preview, custom root domain (jornada2027.online), and subpaths.
  */
 export function resolveAssetUrl(raw: string | undefined): string {
   const trimmed = raw?.trim() || '';
-  if (!trimmed || LEGACY_LOGO_PATHS.has(trimmed)) {
+  const pathWithoutQuery = trimmed.split('?')[0];
+  if (!trimmed || LEGACY_LOGO_PATHS.has(pathWithoutQuery)) {
     return OFFICIAL_HD_LOGO_PATH;
   }
   if (
@@ -64,6 +72,24 @@ export function resolveAssetUrl(raw: string | undefined): string {
     return `${import.meta.env.BASE_URL}${trimmed.slice(1)}`;
   }
   return trimmed;
+}
+
+/**
+ * Validates that a custom Manual PDF URL is either a base64 PDF data URL
+ * or an http/https link, blocking unsafe protocols.
+ */
+export function isSafeManualPdfUrl(raw: string | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (
+    trimmed.startsWith('data:application/pdf;base64,') ||
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://')
+  ) {
+    return trimmed;
+  }
+  return null;
 }
 
 export const DEFAULT_SITE_CONFIG: SiteConfig = {
@@ -171,6 +197,15 @@ export const DEFAULT_SITE_CONFIG: SiteConfig = {
         desc: 'Responda aos questionários de cada módulo, com correção automática, comentários bíblicos e histórico.',
       },
     ],
+    showManualCard: true,
+    manualEyebrow: 'Guia do Participante · Edição 2027',
+    manualTitle: 'Manual de Instrução de Uso do Portal',
+    manualDescription:
+      'Consulte o passo a passo completo para usar cada seção do portal — Projeto, Cursos, Calendário, Mural e Inscrição — além de todos os recursos da Área do Aluno em leitura prática ou em PDF ilustrado.',
+    manualPdfUrl: '',
+    manualPdfFileName: '',
+    manualPdfSizeLabel: '',
+    manualPdfUpdatedAtIso: '',
   },
   coursesSection: {
     eyebrow: 'Catálogo 2027',

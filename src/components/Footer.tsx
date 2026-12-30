@@ -58,6 +58,8 @@ export function Footer({
     const handleClick = () => {
       if (item.action === 'view:student') {
         onNavigateView('student');
+      } else if (item.action === 'view:guide') {
+        onNavigateView('guide');
       } else if (item.action === 'modal:lgpd') {
         onOpenLgpd();
       } else if (item.action.startsWith('section:')) {
@@ -138,6 +140,18 @@ export function Footer({
             </h3>
             <ul className="space-y-2.5 text-sm text-[#DCE5DF]">
               {f.accessLinks.map(renderFooterLink)}
+              {!f.accessLinks.some((item) => item.action === 'view:guide') &&
+                !f.navLinks.some((item) => item.action === 'view:guide') && (
+                  <li>
+                    <button
+                      type="button"
+                      onClick={() => onNavigateView('guide')}
+                      className={`w-full text-left hover:text-white transition-colors cursor-pointer ${tx('footerLinks')}`}
+                    >
+                      Manual de Uso (Guia)
+                    </button>
+                  </li>
+                )}
             </ul>
           </div>
         </div>

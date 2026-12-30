@@ -15,6 +15,7 @@ import {
   Cloud,
   DatabaseBackup,
   Edit3,
+  Eye,
   FileSpreadsheet,
   FileText,
   HelpCircle,
@@ -161,6 +162,9 @@ export function AdminPanel({
   const [seeding, setSeeding] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
+  const [expandedAttemptId, setExpandedAttemptId] = useState<string | null>(
+    null
+  );
   const panelRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
@@ -1642,13 +1646,22 @@ export function AdminPanel({
               >
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
-                    <p className="text-xs text-[#66736C]">
-                      <strong className="text-[#17201B]">
-                        {d.studentName}
-                      </strong>{' '}
-                      · {d.courseTitle}
-                      {d.moduleRef ? ` · ${d.moduleRef}` : ''}
-                    </p>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="text-xs text-[#66736C]">
+                        <strong className="text-[#17201B]">
+                          {d.studentName}
+                        </strong>{' '}
+                        · {d.courseTitle}
+                        {d.moduleRef ? ` · ${d.moduleRef}` : ''}
+                      </p>
+                      {d.subject
+                        .toLowerCase()
+                        .startsWith('pedido especial de material') && (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-[#FAF4E6] border border-[#D4A94E]/60 text-[#9A6F1C] text-[10px] font-semibold uppercase tracking-wider">
+                          Pedido especial PDF
+                        </span>
+                      )}
+                    </div>
                     <h3 className="font-editorial text-xl font-semibold text-[#17201B] mt-1">
                       {d.subject}
                     </h3>
@@ -1890,37 +1903,144 @@ export function AdminPanel({
               </div>
 
               <div className="bg-white border border-[#E3E0D8] rounded-xl overflow-x-auto">
-                <div className="px-5 py-3.5 border-b border-[#E3E0D8]">
-                  <h3 className="font-editorial text-lg font-semibold text-[#17201B]">
-                    Resultados dos alunos
-                  </h3>
+                <div className="px-5 py-3.5 border-b border-[#E3E0D8] flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h3 className="font-editorial text-lg font-semibold text-[#17201B]">
+                      Resultados e respostas individuais
+                    </h3>
+                    <p className="text-[11px] text-[#66736C]">
+                      Visíveis exclusivamente neste Painel do Administrador.
+                    </p>
+                  </div>
                 </div>
-                <table className="w-full text-xs text-left min-w-[460px]">
+                <table className="w-full text-xs text-left min-w-[560px]">
                   <thead className="bg-[#FAF9F6] text-[#66736C] border-b border-[#E3E0D8]">
                     <tr>
                       <th className="px-4 py-2.5">Aluno</th>
-                      <th className="px-4 py-2.5">Avaliação</th>
+                      <th className="px-4 py-2.5">Módulo / Avaliação</th>
+                      <th className="px-4 py-2.5">Acertos</th>
                       <th className="px-4 py-2.5">Nota</th>
+                      <th className="px-4 py-2.5 text-right">Respostas</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E3E0D8]">
-                    {attempts.map((a) => (
-                      <tr key={a.id}>
-                        <td className="px-4 py-2.5 font-medium text-[#17201B]">
-                          {a.studentName}
-                        </td>
-                        <td className="px-4 py-2.5 text-[#46534C]">
-                          {a.quizTitle}
-                        </td>
-                        <td className="px-4 py-2.5 font-mono font-semibold tabular-nums text-[#1B5E3C]">
-                          {a.score}%
-                        </td>
-                      </tr>
-                    ))}
+                    {attempts.map((a) => {
+                      const matchedQuiz = quizzes.find((q) => q.id === a.quizId);
+                      const isExpanded = expandedAttemptId === a.id;
+                      return (
+                        <React.Fragment key={a.id}>
+                          <tr>
+                            <td className="px-4 py-2.5 font-medium text-[#17201B]">
+                              {a.studentName}
+                            </td>
+                            <td className="px-4 py-2.5 text-[#46534C]">
+                              {matchedQuiz
+                                ? `Mód. ${matchedQuiz.moduleNumber} · `
+                                : ''}
+                              {a.quizTitle}
+                            </td>
+                            <td className="px-4 py-2.5 text-[#46534C] tabular-nums">
+                              {a.correctCount}/{a.totalQuestions}
+                            </td>
+                            <td className="px-4 py-2.5 font-mono font-semibold tabular-nums">
+                              <span
+                                className={
+                                  a.passed ? 'text-[#1B5E3C]' : 'text-[#9A6F1C]'
+                                }
+                              >
+                                {a.score}%
+                              </span>
+                            </td>
+                            <td className="px-4 py-2.5 text-right">
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedAttemptId(isExpanded ? null : a.id)
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium text-[#1B5E3C] bg-[#ECF4EF] hover:bg-[#dcebe2] rounded-md cursor-pointer whitespace-nowrap"
+                              >
+                                {isExpanded ? (
+                                  <>
+                                    <X className="w-3 h-3" aria-hidden="true" />
+                                    <span>Ocultar</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    <Eye className="w-3 h-3" aria-hidden="true" />
+                                    <span>Ver respostas</span>
+                                  </>
+                                )}
+                              </button>
+                            </td>
+                          </tr>
+                          {isExpanded && (
+                            <tr>
+                              <td
+                                colSpan={5}
+                                className="px-4 py-4 bg-[#FAF9F6] border-t border-[#E3E0D8]"
+                              >
+                                <div className="space-y-3">
+                                  <p className="text-[11px] font-semibold uppercase tracking-wider text-[#9A6F1C]">
+                                    Respostas individuais de {a.studentName} —{' '}
+                                    {a.passed ? 'Aprovado' : 'Em revisão'} ({a.score}%)
+                                  </p>
+                                  {matchedQuiz ? (
+                                    matchedQuiz.questions.map((q, qIdx) => {
+                                      const picked = a.answers[qIdx];
+                                      const isCorrect = picked === q.correctIndex;
+                                      return (
+                                        <div
+                                          key={q.id}
+                                          className="p-3 bg-white border border-[#E3E0D8] rounded-lg space-y-1"
+                                        >
+                                          <p className="text-xs font-medium text-[#17201B]">
+                                            {qIdx + 1}. {q.prompt}
+                                          </p>
+                                          <p
+                                            className={`text-[11px] font-semibold ${
+                                              isCorrect
+                                                ? 'text-[#1B5E3C]'
+                                                : 'text-[#991B1B]'
+                                            }`}
+                                          >
+                                            {isCorrect ? 'Correta' : 'Incorreta'} —{' '}
+                                            Resposta marcada:{' '}
+                                            {typeof picked === 'number' &&
+                                            q.options[picked]
+                                              ? q.options[picked]
+                                              : 'Não registrada'}
+                                          </p>
+                                          {!isCorrect && (
+                                            <p className="text-[11px] text-[#1B5E3C]">
+                                              Alternativa correta:{' '}
+                                              {q.options[q.correctIndex]}
+                                            </p>
+                                          )}
+                                          {q.explanation && (
+                                            <p className="text-[11px] text-[#46534C]">
+                                              Comentário: {q.explanation}
+                                            </p>
+                                          )}
+                                        </div>
+                                      );
+                                    })
+                                  ) : (
+                                    <p className="text-xs text-[#46534C] tabular-nums">
+                                      Índices de respostas registradas:{' '}
+                                      {a.answers.map((v) => v + 1).join(', ')}
+                                    </p>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          )}
+                        </React.Fragment>
+                      );
+                    })}
                     {attempts.length === 0 && (
                       <tr>
                         <td
-                          colSpan={3}
+                          colSpan={5}
                           className="px-4 py-6 text-center text-[#66736C]"
                         >
                           Nenhuma tentativa registrada ainda.

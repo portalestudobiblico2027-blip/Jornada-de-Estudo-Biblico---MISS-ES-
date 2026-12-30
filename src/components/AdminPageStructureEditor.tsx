@@ -14,6 +14,7 @@ import type { SiteConfig, TextStyleSetting } from '../types';
 import { AdminFooterEditor } from './AdminFooterEditor';
 import { FormatToolbar } from './FormatToolbar';
 import { LogoUploaderField, OFFICIAL_HD_LOGO_PATH } from './LogoUploaderField';
+import { ManualPdfManager } from './ManualPdfManager';
 
 type SectionSubTab =
   | 'hero'
@@ -119,7 +120,7 @@ export function AdminPageStructureEditor({
             [
               { id: 'hero', label: 'Projeto e Hero', icon: LayoutTemplate },
               { id: 'vision', label: 'Visão e Ministração', icon: LayoutTemplate },
-              { id: 'journey', label: 'Jornada (6 Passos)', icon: ListChecks },
+              { id: 'journey', label: 'Como Funciona', icon: ListChecks },
               { id: 'calendar', label: 'Calendário Semestral', icon: Calendar },
               { id: 'sections', label: 'Seções e Cabeçalhos', icon: LayoutTemplate },
               { id: 'faq', label: 'Perguntas Frequentes', icon: HelpCircle },
@@ -750,6 +751,13 @@ export function AdminPageStructureEditor({
               ))}
             </div>
           </div>
+
+          <ManualPdfManager
+            siteConfig={siteConfig}
+            onChange={onChange}
+            onNotify={onNotify}
+            inputClass={inputClass}
+          />
         </div>
       )}
 

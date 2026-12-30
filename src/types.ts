@@ -227,6 +227,7 @@ export type FooterLinkAction =
   | 'section:canal-duvidas'
   | 'section:duvidas-frequentes'
   | 'view:student'
+  | 'view:guide'
   | 'modal:lgpd'
   | 'url';
 
@@ -285,6 +286,14 @@ export interface SiteConfig {
     title: string;
     subtitle: string;
     steps: JourneyStepItem[];
+    showManualCard?: boolean;
+    manualEyebrow?: string;
+    manualTitle?: string;
+    manualDescription?: string;
+    manualPdfUrl?: string;
+    manualPdfFileName?: string;
+    manualPdfSizeLabel?: string;
+    manualPdfUpdatedAtIso?: string;
   };
   coursesSection: {
     eyebrow: string;
