@@ -1,5 +1,6 @@
 import {
   doc,
+  getDoc,
   serverTimestamp,
   writeBatch,
 } from 'firebase/firestore';
@@ -16,6 +17,9 @@ import type {
 
 export const isDemoId = (id: string | undefined | null): boolean =>
   Boolean(id && id.startsWith('demo-'));
+
+export const normalizeCourseId = (id: string | undefined | null): string =>
+  String(id || '').trim().replace(/^demo-/, '');
 
 /**
  * 6 Cursos bíblicos e teológicos simulados (2 Básicos, 2 Intermediários, 2 Avançados)
@@ -1048,26 +1052,68 @@ export const DEMO_ATTEMPTS: QuizAttempt[] = [
   },
 ];
 
+export interface PublishCatalogResult {
+  coursesCreated: number;
+  announcementsCreated: number;
+  materialsCreated: number;
+  quizzesCreated: number;
+  alreadyPublished: boolean;
+}
+
 /**
- * Grava no Firestore os conteúdos simulados (cursos, mural, biblioteca PDF e avaliações)
- * para o administrador testar o fluxo completo com o banco de dados em nuvem.
+ * Grava no Firestore os conteúdos da grade (cursos, mural, biblioteca PDF e avaliações)
+ * respeitando rigorosamente as regras de segurança:
+ *  - Lote 1: cria apenas cursos e avisos inexistentes (viewsCount = 0, enrolledCount = 0)
+ *  - Lote 2: cria apenas materiais (downloadsCount = 0) e avaliações inexistentes,
+ *    após os cursos já existirem no banco (satisfaz exists(/courses/...) nas regras).
  */
 export async function publishDemoCatalogToFirestore(
   uid: string,
   displayName: string
-): Promise<void> {
-  const batch = writeBatch(db);
+): Promise<PublishCatalogResult> {
+  const safeAuthorName = (displayName || 'Coordenação — Pr. Alan Brito')
+    .trim()
+    .slice(0, 120);
 
-  DEMO_COURSES.forEach((course) => {
-    const cleanId = course.id.replace(/^demo-/, '');
-    batch.set(doc(db, 'courses', cleanId), {
+  // Verifica quais documentos já existem para garantir idempotência (evita update com createdAt diferente)
+  const [existingCourses, existingAnns, existingMats, existingQuizzes] =
+    await Promise.all([
+      Promise.all(
+        DEMO_COURSES.map((c) => getDoc(doc(db, 'courses', normalizeCourseId(c.id))))
+      ),
+      Promise.all(
+        DEMO_ANNOUNCEMENTS.map((a) =>
+          getDoc(doc(db, 'announcements', normalizeCourseId(a.id)))
+        )
+      ),
+      Promise.all(
+        DEMO_MATERIALS.map((m) =>
+          getDoc(doc(db, 'materials', normalizeCourseId(m.id)))
+        )
+      ),
+      Promise.all(
+        DEMO_QUIZZES.map((q) =>
+          getDoc(doc(db, 'quizzes', normalizeCourseId(q.id)))
+        )
+      ),
+    ]);
+
+  // Lote 1: cursos + avisos (viewsCount obrigatoriamente 0 na criação)
+  const batch1 = writeBatch(db);
+  let coursesCreated = 0;
+  let announcementsCreated = 0;
+
+  DEMO_COURSES.forEach((course, idx) => {
+    if (existingCourses[idx].exists()) return;
+    const cleanId = normalizeCourseId(course.id);
+    batch1.set(doc(db, 'courses', cleanId), {
       title: course.title,
       subtitle: course.subtitle || '',
       description: course.description,
       level: course.level,
       durationMonths: course.durationMonths,
       capacity: course.capacity,
-      enrolledCount: course.enrolledCount,
+      enrolledCount: 0,
       instructor: course.instructor,
       objectives: course.objectives,
       modules: course.modules,
@@ -1077,28 +1123,41 @@ export async function publishDemoCatalogToFirestore(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    coursesCreated += 1;
   });
 
-  DEMO_ANNOUNCEMENTS.forEach((item) => {
-    const cleanId = item.id.replace(/^demo-/, '');
-    batch.set(doc(db, 'announcements', cleanId), {
+  DEMO_ANNOUNCEMENTS.forEach((item, idx) => {
+    if (existingAnns[idx].exists()) return;
+    const cleanId = normalizeCourseId(item.id);
+    batch1.set(doc(db, 'announcements', cleanId), {
       title: item.title,
       body: item.body,
       category: item.category,
-      authorName: item.authorName || displayName || 'Coordenação — Pr. Alan Brito',
+      authorName: (item.authorName || safeAuthorName).trim().slice(0, 120),
       authorId: uid,
       pinned: item.pinned,
       dateLabel: item.dateLabel,
-      viewsCount: item.viewsCount,
+      viewsCount: 0,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    announcementsCreated += 1;
   });
 
-  DEMO_MATERIALS.forEach((mat) => {
-    const cleanId = mat.id.replace(/^demo-/, '');
-    const cleanCourseId = mat.courseId.replace(/^demo-/, '');
-    batch.set(doc(db, 'materials', cleanId), {
+  if (coursesCreated > 0 || announcementsCreated > 0) {
+    await batch1.commit();
+  }
+
+  // Lote 2: materiais (downloadsCount = 0) + avaliações (agora exists(/courses/...) é verdadeiro!)
+  const batch2 = writeBatch(db);
+  let materialsCreated = 0;
+  let quizzesCreated = 0;
+
+  DEMO_MATERIALS.forEach((mat, idx) => {
+    if (existingMats[idx].exists()) return;
+    const cleanId = normalizeCourseId(mat.id);
+    const cleanCourseId = normalizeCourseId(mat.courseId);
+    batch2.set(doc(db, 'materials', cleanId), {
       courseId: cleanCourseId,
       courseTitle: mat.courseTitle,
       moduleNumber: mat.moduleNumber,
@@ -1110,16 +1169,18 @@ export async function publishDemoCatalogToFirestore(
       pdfUrl: mat.pdfUrl || '',
       studyContent: mat.studyContent || '',
       scriptureRef: mat.scriptureRef || '',
-      downloadsCount: mat.downloadsCount,
+      downloadsCount: 0,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    materialsCreated += 1;
   });
 
-  DEMO_QUIZZES.forEach((quiz) => {
-    const cleanId = quiz.id.replace(/^demo-/, '');
-    const cleanCourseId = quiz.courseId.replace(/^demo-/, '');
-    batch.set(doc(db, 'quizzes', cleanId), {
+  DEMO_QUIZZES.forEach((quiz, idx) => {
+    if (existingQuizzes[idx].exists()) return;
+    const cleanId = normalizeCourseId(quiz.id);
+    const cleanCourseId = normalizeCourseId(quiz.courseId);
+    batch2.set(doc(db, 'quizzes', cleanId), {
       courseId: cleanCourseId,
       courseTitle: quiz.courseTitle,
       moduleNumber: quiz.moduleNumber,
@@ -1131,7 +1192,21 @@ export async function publishDemoCatalogToFirestore(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    quizzesCreated += 1;
   });
 
-  await batch.commit();
+  if (materialsCreated > 0 || quizzesCreated > 0) {
+    await batch2.commit();
+  }
+
+  const totalCreated =
+    coursesCreated + announcementsCreated + materialsCreated + quizzesCreated;
+
+  return {
+    coursesCreated,
+    announcementsCreated,
+    materialsCreated,
+    quizzesCreated,
+    alreadyPublished: totalCreated === 0,
+  };
 }

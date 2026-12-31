@@ -396,17 +396,30 @@ export async function runOfficialSeedOnce(
     return { alreadySeeded: true };
   }
 
-  const batch = writeBatch(db);
+  const [existingCourses, existingAnns, existingMats, existingQuizzes] =
+    await Promise.all([
+      Promise.all(SEED_COURSES.map((c) => getDoc(doc(db, 'courses', c.id)))),
+      Promise.all(
+        SEED_ANNOUNCEMENTS.map((a) => getDoc(doc(db, 'announcements', a.id)))
+      ),
+      Promise.all(SEED_MATERIALS.map((m) => getDoc(doc(db, 'materials', m.id)))),
+      Promise.all(SEED_QUIZZES.map((q) => getDoc(doc(db, 'quizzes', q.id)))),
+    ]);
 
-  SEED_COURSES.forEach((course) => {
-    batch.set(doc(db, 'courses', course.id), {
+  // Lote 1: cursos e avisos primeiro (viewsCount = 0 na criação)
+  const batch1 = writeBatch(db);
+  let batch1Count = 0;
+
+  SEED_COURSES.forEach((course, idx) => {
+    if (existingCourses[idx].exists()) return;
+    batch1.set(doc(db, 'courses', course.id), {
       title: course.title,
       subtitle: course.subtitle,
       description: course.description,
       level: course.level,
       durationMonths: course.durationMonths,
       capacity: course.capacity,
-      enrolledCount: course.enrolledCount,
+      enrolledCount: 0,
       instructor: course.instructor,
       objectives: course.objectives,
       modules: course.modules,
@@ -416,14 +429,18 @@ export async function runOfficialSeedOnce(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    batch1Count += 1;
   });
 
-  SEED_ANNOUNCEMENTS.forEach((item) => {
-    batch.set(doc(db, 'announcements', item.id), {
+  SEED_ANNOUNCEMENTS.forEach((item, idx) => {
+    if (existingAnns[idx].exists()) return;
+    batch1.set(doc(db, 'announcements', item.id), {
       title: item.title,
       body: item.body,
       category: item.category,
-      authorName: displayName || 'Coordenação — Pr. Alan Brito',
+      authorName: (displayName || 'Coordenação — Pr. Alan Brito')
+        .trim()
+        .slice(0, 120),
       authorId: uid,
       pinned: item.pinned,
       dateLabel: item.dateLabel,
@@ -431,10 +448,19 @@ export async function runOfficialSeedOnce(
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    batch1Count += 1;
   });
 
-  SEED_MATERIALS.forEach((mat) => {
-    batch.set(doc(db, 'materials', mat.id), {
+  if (batch1Count > 0) {
+    await batch1.commit();
+  }
+
+  // Lote 2: materiais (downloadsCount = 0), avaliações e sentinela meta
+  const batch2 = writeBatch(db);
+
+  SEED_MATERIALS.forEach((mat, idx) => {
+    if (existingMats[idx].exists()) return;
+    batch2.set(doc(db, 'materials', mat.id), {
       courseId: mat.courseId,
       courseTitle: mat.courseTitle,
       moduleNumber: mat.moduleNumber,
@@ -452,8 +478,9 @@ export async function runOfficialSeedOnce(
     });
   });
 
-  SEED_QUIZZES.forEach((quiz) => {
-    batch.set(doc(db, 'quizzes', quiz.id), {
+  SEED_QUIZZES.forEach((quiz, idx) => {
+    if (existingQuizzes[idx].exists()) return;
+    batch2.set(doc(db, 'quizzes', quiz.id), {
       courseId: quiz.courseId,
       courseTitle: quiz.courseTitle,
       moduleNumber: quiz.moduleNumber,
@@ -467,12 +494,12 @@ export async function runOfficialSeedOnce(
     });
   });
 
-  batch.set(metaRef, {
+  batch2.set(metaRef, {
     seeded: true,
     seededBy: uid,
     updatedAt: serverTimestamp(),
   });
 
-  await batch.commit();
+  await batch2.commit();
   return { alreadySeeded: false };
 }

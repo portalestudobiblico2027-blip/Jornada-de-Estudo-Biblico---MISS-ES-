@@ -23,6 +23,7 @@ import {
   LogOut,
   MessageSquare,
   Pin,
+  RefreshCw,
   Search,
   Send,
   Shield,
@@ -40,7 +41,7 @@ import {
   createMaterialPdfBlobUrl,
   downloadMaterialPdf,
 } from '../lib/pdf';
-import { isDemoId } from '../lib/demoData';
+import { isDemoId, normalizeCourseId } from '../lib/demoData';
 import { OFFICIAL_HD_LOGO_PATH } from '../lib/siteConfig';
 import {
   OperationType,
@@ -65,6 +66,8 @@ interface StudentAreaProps {
   isStaff: boolean;
   courses: Course[];
   registrations: Registration[];
+  registrationsLoading?: boolean;
+  registrationsError?: string | null;
   announcements: Announcement[];
   materials: StudyMaterial[];
   doubts: Doubt[];
@@ -112,6 +115,8 @@ export function StudentArea({
   isStaff,
   courses,
   registrations,
+  registrationsLoading = false,
+  registrationsError = null,
   announcements,
   materials,
   doubts,
@@ -128,6 +133,7 @@ export function StudentArea({
   onNotify,
 }: StudentAreaProps) {
   const [tab, setTab] = useState<StudentTab>('overview');
+  const [refreshingRegs, setRefreshingRegs] = useState(false);
 
   // PDF library state
   const [pdfCourseFilter, setPdfCourseFilter] = useState<string>('all');
@@ -171,8 +177,15 @@ export function StudentArea({
 
   useEffect(() => {
     if (!doubtCourseId && courses.length > 0) {
-      const firstEnrolled = registrations[0]?.courseId;
-      setDoubtCourseId(firstEnrolled || courses[0].id);
+      const firstReg = registrations.find(
+        (r) => String(r.status || '').trim().toLowerCase() !== 'cancelada'
+      );
+      const matched = firstReg
+        ? courses.find(
+            (c) => normalizeCourseId(c.id) === normalizeCourseId(firstReg.courseId)
+          )
+        : undefined;
+      setDoubtCourseId(matched?.id || courses[0].id);
     }
   }, [courses, registrations, doubtCourseId]);
 
@@ -200,10 +213,15 @@ export function StudentArea({
   const activeRegistrations = useMemo(() => {
     const byCourse = new Map<string, Registration>();
     for (const reg of registrations) {
-      if (reg.status === 'Cancelada') continue;
-      const existing = byCourse.get(reg.courseId);
-      if (!existing || (existing.status !== 'Confirmada' && reg.status === 'Confirmada')) {
-        byCourse.set(reg.courseId, reg);
+      const normStatus = String(reg.status || '').trim().toLowerCase();
+      if (normStatus === 'cancelada') continue;
+      const key = normalizeCourseId(reg.courseId) || reg.id;
+      const existing = byCourse.get(key);
+      const existingStatus = existing
+        ? String(existing.status || '').trim().toLowerCase()
+        : '';
+      if (!existing || (existingStatus !== 'confirmada' && normStatus === 'confirmada')) {
+        byCourse.set(key, reg);
       }
     }
     return Array.from(byCourse.values());
@@ -212,15 +230,16 @@ export function StudentArea({
   const enrolledCourseIds = useMemo(() => {
     const ids = new Set<string>();
     for (const reg of registrations) {
-      if (reg.status === 'Confirmada') {
-        ids.add(reg.courseId);
+      const normStatus = String(reg.status || '').trim().toLowerCase();
+      if (normStatus === 'confirmada') {
+        ids.add(normalizeCourseId(reg.courseId));
       }
     }
     return ids;
   }, [registrations]);
 
   const canAccessMaterial = (material: StudyMaterial): boolean =>
-    isStaff || enrolledCourseIds.has(material.courseId);
+    isStaff || enrolledCourseIds.has(normalizeCourseId(material.courseId));
 
   const filteredMaterials = useMemo(() => {
     const q = pdfQuery.trim().toLowerCase();
@@ -647,20 +666,93 @@ export function StudentArea({
           </div>
 
           <section>
-            <div className="flex items-center justify-between gap-4 mb-4">
+            <div className="flex flex-wrap items-center justify-between gap-4 mb-4">
               <h2 className="font-editorial text-2xl font-semibold text-[#17201B]">
                 Meus cursos inscritos
               </h2>
-              <button
-                type="button"
-                onClick={onJumpToRegister}
-                className="text-sm font-medium text-[#1B5E3C] hover:underline cursor-pointer"
-              >
-                Nova inscrição
-              </button>
+              <div className="flex items-center gap-4">
+                <button
+                  type="button"
+                  disabled={refreshingRegs || registrationsLoading}
+                  onClick={async () => {
+                    setRefreshingRegs(true);
+                    try {
+                      await onRefreshStudentData();
+                    } finally {
+                      setRefreshingRegs(false);
+                    }
+                  }}
+                  className="inline-flex items-center gap-1.5 text-xs font-medium text-[#46534C] hover:text-[#1B5E3C] disabled:opacity-50 cursor-pointer"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${refreshingRegs || registrationsLoading ? 'animate-spin' : ''}`}
+                    aria-hidden="true"
+                  />
+                  <span>Atualizar</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onJumpToRegister}
+                  className="text-sm font-medium text-[#1B5E3C] hover:underline cursor-pointer"
+                >
+                  Nova inscrição
+                </button>
+              </div>
             </div>
 
-            {activeRegistrations.length === 0 ? (
+            {registrationsError && activeRegistrations.length > 0 && (
+              <div
+                role="alert"
+                className="mb-4 bg-[#FEF2F2] border border-[#FECACA] rounded-xl px-4 py-3 text-xs sm:text-sm text-[#991B1B] flex flex-wrap items-center justify-between gap-2"
+              >
+                <span className="flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 shrink-0" aria-hidden="true" />
+                  <span>{registrationsError}</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void onRefreshStudentData()}
+                  className="font-semibold underline cursor-pointer"
+                >
+                  Tentar novamente
+                </button>
+              </div>
+            )}
+
+            {registrationsLoading && activeRegistrations.length === 0 ? (
+              <div className="bg-white border border-[#E3E0D8] rounded-xl p-8 text-center">
+                <RefreshCw
+                  className="w-5 h-5 text-[#1B5E3C] mx-auto mb-2 animate-spin"
+                  aria-hidden="true"
+                />
+                <p className="text-sm text-[#46534C]">
+                  Carregando seus cursos inscritos…
+                </p>
+              </div>
+            ) : registrationsError && activeRegistrations.length === 0 ? (
+              <div
+                role="alert"
+                className="bg-[#FEF2F2] border border-[#FECACA] rounded-xl p-8 text-center"
+              >
+                <AlertCircle
+                  className="w-6 h-6 text-[#991B1B] mx-auto mb-2"
+                  aria-hidden="true"
+                />
+                <p className="text-sm font-medium text-[#991B1B] mb-1">
+                  Não foi possível carregar suas inscrições agora.
+                </p>
+                <p className="text-xs text-[#7F1D1D] mb-4">
+                  {registrationsError}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void onRefreshStudentData()}
+                  className="px-5 py-2.5 text-sm font-medium text-white bg-[#1B5E3C] hover:bg-[#14492E] rounded-lg transition-colors cursor-pointer"
+                >
+                  Tentar novamente
+                </button>
+              </div>
+            ) : activeRegistrations.length === 0 ? (
               <div className="bg-white border border-[#E3E0D8] rounded-xl p-8 text-center">
                 <p className="text-sm text-[#46534C] mb-4">
                   Você ainda não concluiu nenhuma inscrição na Jornada 2027.
@@ -676,11 +768,15 @@ export function StudentArea({
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {activeRegistrations.map((reg) => {
+                  const normCourseId = normalizeCourseId(reg.courseId);
+                  const matchedCourse = courses.find(
+                    (c) => normalizeCourseId(c.id) === normCourseId
+                  );
                   const courseMaterials = materials.filter(
-                    (m) => m.courseId === reg.courseId
+                    (m) => normalizeCourseId(m.courseId) === normCourseId
                   ).length;
                   const courseQuizzes = quizzes.filter(
-                    (q) => q.courseId === reg.courseId
+                    (q) => normalizeCourseId(q.courseId) === normCourseId
                   ).length;
                   return (
                     <div
@@ -688,16 +784,24 @@ export function StudentArea({
                       className="bg-white border border-[#E3E0D8] rounded-xl p-6 flex flex-col justify-between gap-4"
                     >
                       <div>
-                        <p className="text-xs text-[#66736C] flex items-center gap-2">
+                        <p className="text-xs text-[#66736C] flex flex-wrap items-center gap-2">
                           <span className="font-mono text-[#1B5E3C] tabular-nums">
                             {reg.protocol}
                           </span>
                           <span aria-hidden="true">·</span>
                           <span>{reg.status}</span>
+                          {isDemoId(reg.id) && (
+                            <>
+                              <span aria-hidden="true">·</span>
+                              <span className="text-[#9A6F1C] font-medium">
+                                Salva neste navegador
+                              </span>
+                            </>
+                          )}
                         </p>
                         <h3 className="mt-2 font-editorial text-xl font-semibold text-[#17201B]">
-                          {reg.courseTitle ||
-                            courses.find((c) => c.id === reg.courseId)?.title ||
+                          {matchedCourse?.title ||
+                            reg.courseTitle ||
                             'Curso da Jornada 2027'}
                         </h3>
                         <p className="mt-2 text-xs text-[#46534C] tabular-nums">
@@ -715,7 +819,7 @@ export function StudentArea({
                         <button
                           type="button"
                           onClick={() => {
-                            setPdfCourseFilter(reg.courseId);
+                            setPdfCourseFilter(matchedCourse?.id || reg.courseId);
                             setTab('pdfs');
                           }}
                           className="px-4 py-2 text-xs font-medium text-white bg-[#1B5E3C] hover:bg-[#14492E] rounded-lg transition-colors cursor-pointer"

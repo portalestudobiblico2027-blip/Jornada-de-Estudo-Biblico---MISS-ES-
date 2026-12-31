@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import {
+  addDoc,
   collection,
   doc,
   getDoc,
   getDocs,
   increment,
   limit,
+  onSnapshot,
   orderBy,
   query,
   serverTimestamp,
@@ -56,6 +58,8 @@ import {
   DEMO_MATERIALS,
   DEMO_QUIZZES,
   DEMO_REGISTRATIONS,
+  isDemoId,
+  normalizeCourseId,
 } from './lib/demoData';
 import {
   OperationType,
@@ -144,6 +148,9 @@ function PortalShell() {
   const [materials, setMaterials] = useState<StudyMaterial[]>([]);
   const [myRegistrations, setMyRegistrations] = useState<Registration[]>([]);
   const [demoRegistrations, setDemoRegistrations] = useState<Registration[]>([]);
+  const [registrationsLoading, setRegistrationsLoading] = useState(false);
+  const [registrationsError, setRegistrationsError] = useState<string | null>(null);
+  const migratedDemoKeysRef = useRef<Set<string>>(new Set());
   const [myDoubts, setMyDoubts] = useState<Doubt[]>([]);
   const [activeQuizzes, setActiveQuizzes] = useState<Quiz[]>([]);
   const [myAttempts, setMyAttempts] = useState<QuizAttempt[]>([]);
@@ -211,20 +218,58 @@ function PortalShell() {
     allRegistrations.length > 0 ? allRegistrations : DEMO_REGISTRATIONS;
   const effectiveStudentRegistrations = (() => {
     const byKey = new Map<string, Registration>();
-    // Real Firestore registrations always take priority
-    for (const reg of myRegistrations) {
-      const key = reg.status !== 'Cancelada' ? `course:${reg.courseId}` : `id:${reg.id}`;
-      byKey.set(key, reg);
-    }
-    // Include locally saved simulated enrollments for the current student
-    for (const reg of demoRegistrations) {
-      if (user && reg.userId !== user.uid) continue;
-      if (!effectiveCourses.some((c) => c.id === reg.courseId)) continue;
-      const key = reg.status !== 'Cancelada' ? `course:${reg.courseId}` : `id:${reg.id}`;
-      if (!byKey.has(key)) {
+    const upsert = (reg: Registration, isReal: boolean) => {
+      const normalizedStatus = String(reg.status || '').trim().toLowerCase();
+      const normCourseId = normalizeCourseId(reg.courseId);
+      const key =
+        normalizedStatus !== 'cancelada' && normCourseId
+          ? `course:${normCourseId}`
+          : `id:${reg.id}`;
+      const existing = byKey.get(key);
+      if (!existing) {
+        byKey.set(key, reg);
+        return;
+      }
+      const existingIsReal = !isDemoId(existing.id);
+      if (isReal && !existingIsReal) {
+        byKey.set(key, reg);
+        return;
+      }
+      if (!isReal && existingIsReal) return;
+      const existingStatus = String(existing.status || '').trim().toLowerCase();
+      if (existingStatus !== 'confirmada' && normalizedStatus === 'confirmada') {
         byKey.set(key, reg);
       }
+    };
+
+    // 1. Real Firestore registrations owned by the current UID always take priority
+    for (const reg of myRegistrations) {
+      upsert(reg, true);
     }
+
+    // 2. For staff accounts, reconcile matching real registrations by UID or verified email
+    if (isStaff && user?.emailVerified) {
+      const userEmail = (user.email || '').trim().toLowerCase();
+      for (const reg of allRegistrations) {
+        const regEmail = (reg.email || '').trim().toLowerCase();
+        if (reg.userId === user.uid || (userEmail && regEmail === userEmail)) {
+          upsert(reg, true);
+        }
+      }
+    }
+
+    // 3. Include locally saved simulated enrollments for the current student
+    //    (matched via normalized courseId so publishing courses never hides them)
+    for (const reg of demoRegistrations) {
+      if (user && reg.userId && reg.userId !== user.uid) continue;
+      const normRegCourseId = normalizeCourseId(reg.courseId);
+      const matchesCatalog = effectiveCourses.some(
+        (c) => normalizeCourseId(c.id) === normRegCourseId
+      );
+      if (!matchesCatalog && !reg.courseTitle) continue;
+      upsert(reg, false);
+    }
+
     return Array.from(byKey.values());
   })();
   const effectiveAdminAttempts =
@@ -399,6 +444,7 @@ function PortalShell() {
 
   // ─── Load scoped student data (rule-enforced filters matching firestore.rules!) ───
   const loadStudentData = useCallback(async (u: User) => {
+    setRegistrationsLoading(true);
     const [matRes, regRes, doubtRes, quizRes, attemptRes] =
       await Promise.allSettled([
         loadMaterialsForCourses(coursesRef.current.map((c) => c.id)),
@@ -449,6 +495,7 @@ function PortalShell() {
     }
 
     if (regRes.status === 'fulfilled') {
+      setRegistrationsError(null);
       setMyRegistrations(
         regRes.value.docs.map((d) => ({
           id: d.id,
@@ -456,8 +503,10 @@ function PortalShell() {
         }))
       );
     } else {
+      setRegistrationsError(formatFriendlyFirestoreError(regRes.reason));
       reportFailure('registrations', regRes.reason);
     }
+    setRegistrationsLoading(false);
 
     if (doubtRes.status === 'fulfilled') {
       setMyDoubts(
@@ -572,6 +621,8 @@ function PortalShell() {
         setMaterials([]);
         setMyRegistrations([]);
         setDemoRegistrations([]);
+        setRegistrationsLoading(false);
+        setRegistrationsError(null);
         setMyDoubts([]);
         setActiveQuizzes([]);
         setMyAttempts([]);
@@ -585,11 +636,14 @@ function PortalShell() {
       }
 
       setDemoRegistrations(loadStoredDemoRegistrations(currentUser.uid));
+      setRegistrationsLoading(true);
+      setRegistrationsError(null);
 
+      // Run student data loading in parallel with role/profile resolution (no blocking waterfall)
+      void loadStudentData(currentUser);
       void (async () => {
         const resolvedRole = await resolveRoleAndProfile(currentUser);
         setRole(resolvedRole);
-        await loadStudentData(currentUser);
         const adminNow =
           currentUser.emailVerified &&
           (currentUser.email?.toLowerCase() ===
@@ -607,6 +661,113 @@ function PortalShell() {
     return unsubscribe;
   }, [resolveRoleAndProfile, loadStudentData, loadStaffData]);
 
+  // Real-time listener for the signed-in student's Firestore registrations
+  // Ensures "Meus cursos inscritos" updates instantly across tabs, browsers, and devices
+  useEffect(() => {
+    if (!user) return;
+    const regQuery = query(
+      collection(db, 'registrations'),
+      where('userId', '==', user.uid),
+      limit(50)
+    );
+    const unsubscribe = onSnapshot(
+      regQuery,
+      (snap) => {
+        setRegistrationsError(null);
+        setMyRegistrations(
+          snap.docs.map((d) => ({
+            id: d.id,
+            ...(d.data() as Omit<Registration, 'id'>),
+          }))
+        );
+        setRegistrationsLoading(false);
+      },
+      (err) => {
+        console.error('Erro ao sincronizar inscrições do aluno:', err);
+        setRegistrationsError(formatFriendlyFirestoreError(err));
+        setRegistrationsLoading(false);
+      }
+    );
+    return unsubscribe;
+  }, [user]);
+
+  // Automatically migrate locally saved demo enrollments once matching cloud courses exist
+  useEffect(() => {
+    if (!user || !user.emailVerified || courses.length === 0 || demoRegistrations.length === 0) {
+      return;
+    }
+    const existingActiveNormIds = new Set(
+      myRegistrations
+        .filter((r) => String(r.status || '').trim().toLowerCase() !== 'cancelada')
+        .map((r) => normalizeCourseId(r.courseId))
+    );
+
+    const pendingToMigrate = demoRegistrations.filter((reg) => {
+      if (reg.userId !== user.uid) return false;
+      if (String(reg.status || '').trim().toLowerCase() === 'cancelada') return false;
+      const normId = normalizeCourseId(reg.courseId);
+      if (!normId || existingActiveNormIds.has(normId)) return false;
+      const key = `${user.uid}:${normId}`;
+      if (migratedDemoKeysRef.current.has(key)) return false;
+      const targetCourse = courses.find(
+        (c) => normalizeCourseId(c.id) === normId && !isDemoId(c.id) && c.status === 'Aberto'
+      );
+      return Boolean(targetCourse);
+    });
+
+    if (pendingToMigrate.length === 0) return;
+
+    void (async () => {
+      const migratedNormIds = new Set<string>();
+      for (const reg of pendingToMigrate) {
+        const normId = normalizeCourseId(reg.courseId);
+        const key = `${user.uid}:${normId}`;
+        migratedDemoKeysRef.current.add(key);
+        const targetCourse = courses.find(
+          (c) => normalizeCourseId(c.id) === normId && !isDemoId(c.id) && c.status === 'Aberto'
+        );
+        if (!targetCourse) continue;
+        const cleanProtocol = /^[A-Z0-9-]+$/.test(reg.protocol) && reg.protocol.length >= 6
+          ? reg.protocol.slice(0, 32)
+          : `JEB2027-${Date.now().toString(36).toUpperCase().slice(-6)}`;
+        const cleanName = clampStr(reg.fullName || user.displayName || user.email || 'Aluno', 120);
+        const cleanEmail = clampStr(reg.email || user.email || '', 160);
+        const cleanPhone = clampStr(reg.phone || '000000', 30);
+        if (cleanName.length < 2 || cleanEmail.length < 3 || cleanPhone.length < 6) continue;
+        const cleanChurch = clampStr(reg.church || '', 120);
+        try {
+          await addDoc(collection(db, 'registrations'), {
+            protocol: cleanProtocol,
+            userId: user.uid,
+            courseId: targetCourse.id,
+            courseTitle: clampStr(targetCourse.title || reg.courseTitle, 140),
+            fullName: cleanName,
+            email: cleanEmail,
+            phone: cleanPhone,
+            ...(cleanChurch ? { church: cleanChurch } : {}),
+            lgpdAccepted: true,
+            status: 'Confirmada',
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+          migratedNormIds.add(normId);
+        } catch (err) {
+          console.error('Falha ao migrar inscrição local para nuvem:', err);
+          migratedDemoKeysRef.current.delete(key);
+        }
+      }
+      if (migratedNormIds.size > 0) {
+        setDemoRegistrations((prev) => {
+          const next = prev.filter(
+            (r) => !migratedNormIds.has(normalizeCourseId(r.courseId))
+          );
+          saveStoredDemoRegistrations(user.uid, next);
+          return next;
+        });
+      }
+    })();
+  }, [user, courses, demoRegistrations, myRegistrations]);
+
   // Ensure student data is freshly hydrated whenever opening Área do Aluno
   useEffect(() => {
     if (activeView === 'student' && user) {
@@ -621,13 +782,14 @@ function PortalShell() {
           created.id.startsWith('demo-') ||
           created.courseId.startsWith('demo-')
         ) {
+          const createdNormId = normalizeCourseId(created.courseId);
           setDemoRegistrations((prev) => {
             const withoutDup = prev.filter(
               (r) =>
                 !(
-                  r.courseId === created.courseId &&
-                  r.status !== 'Cancelada' &&
-                  created.status !== 'Cancelada'
+                  normalizeCourseId(r.courseId) === createdNormId &&
+                  String(r.status || '').trim().toLowerCase() !== 'cancelada' &&
+                  String(created.status || '').trim().toLowerCase() !== 'cancelada'
                 )
             );
             const next = [created, ...withoutDup];
@@ -638,7 +800,15 @@ function PortalShell() {
         }
         // Optimistic update so newly enrolled real course appears immediately
         setMyRegistrations((prev) => {
-          const withoutDup = prev.filter((r) => r.id !== created.id);
+          const createdNormId = normalizeCourseId(created.courseId);
+          const withoutDup = prev.filter(
+            (r) =>
+              r.id !== created.id &&
+              !(
+                normalizeCourseId(r.courseId) === createdNormId &&
+                String(r.status || '').trim().toLowerCase() !== 'cancelada'
+              )
+          );
           return [created, ...withoutDup];
         });
       }
@@ -998,6 +1168,8 @@ function PortalShell() {
             isStaff={isStaff}
             courses={effectiveCourses}
             registrations={effectiveStudentRegistrations}
+            registrationsLoading={registrationsLoading}
+            registrationsError={registrationsError}
             announcements={effectiveAnnouncements}
             materials={effectiveMaterials}
             doubts={effectiveStudentDoubts}
@@ -1032,6 +1204,7 @@ function PortalShell() {
             backups={mergedBackups}
             courses={effectiveCourses}
             registrations={effectiveAdminRegistrations}
+            usingSimulatedRegistrations={allRegistrations.length === 0}
             announcements={effectiveAnnouncements}
             materials={effectiveMaterials}
             doubts={effectiveAdminDoubts}

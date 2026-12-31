@@ -51,7 +51,6 @@ import {
   isDemoId,
   publishDemoCatalogToFirestore,
 } from '../lib/demoData';
-import { runOfficialSeedOnce } from '../lib/seedData';
 import {
   OperationType,
   type Announcement,
@@ -106,6 +105,7 @@ interface AdminPanelProps {
   backups: BackupSnapshotRecord[];
   courses: Course[];
   registrations: Registration[];
+  usingSimulatedRegistrations?: boolean;
   announcements: Announcement[];
   materials: StudyMaterial[];
   doubts: Doubt[];
@@ -141,6 +141,7 @@ export function AdminPanel({
   backups,
   courses,
   registrations,
+  usingSimulatedRegistrations = false,
   announcements,
   materials,
   doubts,
@@ -382,35 +383,28 @@ export function AdminPanel({
     if (!requireCloudStaff() || !user) return;
     setSeeding(true);
     try {
-      await publishDemoCatalogToFirestore(
+      const result = await publishDemoCatalogToFirestore(
         user.uid,
         user.displayName || 'Coordenação — Pr. Alan Brito'
       );
-      onNotify(
-        'Catálogo completo (6 cursos, 6 avisos, 8 apostilas PDF e 4 avaliações) publicado no banco de dados!',
-        'success'
-      );
+      if (result.alreadyPublished) {
+        onNotify(
+          'A grade oficial (cursos, avisos, apostilas PDF e avaliações) já está publicada na nuvem!',
+          'success'
+        );
+      } else {
+        onNotify(
+          `Grade publicada na nuvem: ${result.coursesCreated} curso(s), ${result.announcementsCreated} aviso(s), ${result.materialsCreated} apostila(s) e ${result.quizzesCreated} avaliação(ões)!`,
+          'success'
+        );
+      }
       await onRefreshAll();
     } catch (err) {
-      // Fallback to official seed meta path if needed
+      onNotify(formatFriendlyFirestoreError(err), 'error');
       try {
-        const res = await runOfficialSeedOnce(
-          user.uid,
-          user.displayName || 'Coordenação — Pr. Alan Brito'
-        );
-        if (res.alreadySeeded) {
-          onNotify('A grade oficial de 2027 já foi publicada anteriormente.', 'success');
-        } else {
-          onNotify('Grade oficial publicada com sucesso!', 'success');
-        }
-        await onRefreshAll();
+        handleFirestoreError(err, OperationType.WRITE, 'courses');
       } catch {
-        onNotify(formatFriendlyFirestoreError(err), 'error');
-        try {
-          handleFirestoreError(err, OperationType.WRITE, 'courses');
-        } catch {
-          // Logged cleanly
-        }
+        // Logged cleanly
       }
     } finally {
       setSeeding(false);
@@ -1136,6 +1130,30 @@ export function AdminPanel({
       {/* ─── Tab: Cursos ─── */}
       {tab === 'courses' && (
         <div className="space-y-6">
+          {(courses.length === 0 || hasDemoCourses) && (
+            <div className="bg-[#FAF4E6] border border-[#E5C170]/70 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="text-xs sm:text-sm text-[#46534C]">
+                <p className="font-semibold text-[#17201B]">
+                  Grade em modo de demonstração local
+                </p>
+                <p className="mt-1">
+                  Enquanto os cursos não forem publicados na nuvem, as inscrições dos alunos ficam salvas apenas no navegador onde foram feitas e não aparecem em outros dispositivos.
+                </p>
+              </div>
+              {isStaff && (
+                <button
+                  type="button"
+                  disabled={seeding}
+                  onClick={() => void handleSeedOfficial()}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#9A6F1C] hover:bg-[#7c5814] disabled:opacity-60 rounded-lg cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Sparkles className="w-4 h-4" aria-hidden="true" />
+                  <span>{seeding ? 'Publicando…' : 'Publicar Grade na Nuvem'}</span>
+                </button>
+              )}
+            </div>
+          )}
+
           <div className="flex justify-between items-center">
             <h2 className="font-editorial text-2xl font-semibold text-[#17201B]">
               Cursos e vagas
@@ -1202,6 +1220,34 @@ export function AdminPanel({
       {/* ─── Tab: Inscrições & CSV ─── */}
       {tab === 'registrations' && (
         <div className="space-y-5">
+          {(hasDemoCourses || usingSimulatedRegistrations) && (
+            <div className="bg-[#FAF4E6] border border-[#E5C170]/70 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs sm:text-sm text-[#46534C]">
+              <div>
+                <p className="font-semibold text-[#17201B]">
+                  {hasDemoCourses
+                    ? 'Atenção: as inscrições reais ainda não estão indo para a nuvem'
+                    : 'Exibindo inscrições de exemplo (nenhuma inscrição real na nuvem ainda)'}
+                </p>
+                <p className="mt-1">
+                  {hasDemoCourses
+                    ? 'Clique em "Publicar Grade na Nuvem" para que todas as inscrições sejam gravadas no banco de dados e apareçam em "Meus cursos inscritos" em todos os navegadores.'
+                    : 'Os nomes abaixo são apenas ilustrativos. Assim que o primeiro aluno concluir uma inscrição real, esta lista será substituída automaticamente.'}
+                </p>
+              </div>
+              {hasDemoCourses && isStaff && (
+                <button
+                  type="button"
+                  disabled={seeding}
+                  onClick={() => void handleSeedOfficial()}
+                  className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#9A6F1C] hover:bg-[#7c5814] disabled:opacity-60 rounded-lg cursor-pointer whitespace-nowrap shrink-0"
+                >
+                  <Sparkles className="w-4 h-4" aria-hidden="true" />
+                  <span>{seeding ? 'Publicando…' : 'Publicar Grade na Nuvem'}</span>
+                </button>
+              )}
+            </div>
+          )}
+
           <div className="bg-white border border-[#E3E0D8] rounded-xl p-4 flex flex-col lg:flex-row gap-3">
             <div className="relative flex-1">
               <Search

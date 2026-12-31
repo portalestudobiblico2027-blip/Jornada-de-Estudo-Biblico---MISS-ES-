@@ -39,7 +39,7 @@ import {
   handleFirestoreError,
 } from '../lib/firebase';
 import { getTextStyleClass, resolveAssetUrl } from '../lib/siteConfig';
-import { isDemoId } from '../lib/demoData';
+import { isDemoId, normalizeCourseId } from '../lib/demoData';
 import { downloadMaterialPdf } from '../lib/pdf';
 import { downloadCustomOrDefaultGuidePdf } from '../lib/guidePdf';
 import manualCover3d from '../assets/images/manual_cover_3d_1798608341693.jpg';
@@ -243,6 +243,7 @@ export function PublicPortal({
   const [confirmedProtocol, setConfirmedProtocol] = useState<{
     protocol: string;
     courseTitle: string;
+    isLocalOnly?: boolean;
   } | null>(null);
   const [formError, setFormError] = useState('');
   const [downloadingGuide, setDownloadingGuide] = useState(false);
@@ -335,15 +336,15 @@ export function PublicPortal({
   const enrolledCourseIds = useMemo(() => {
     const ids = new Set<string>();
     for (const reg of myRegistrations) {
-      if (reg.status === 'Confirmada') {
-        ids.add(reg.courseId);
+      if (String(reg.status || '').trim().toLowerCase() === 'confirmada') {
+        ids.add(normalizeCourseId(reg.courseId));
       }
     }
     return ids;
   }, [myRegistrations]);
 
   const canAccessMaterial = (mat: StudyMaterial): boolean =>
-    isStaff || enrolledCourseIds.has(mat.courseId);
+    isStaff || enrolledCourseIds.has(normalizeCourseId(mat.courseId));
 
   const handlePreviewDownloadPdf = (mat: StudyMaterial) => {
     if (!canAccessMaterial(mat)) {
@@ -402,7 +403,9 @@ export function PublicPortal({
     }
 
     const alreadyEnrolled = myRegistrations.some(
-      (r) => r.courseId === course.id && r.status !== 'Cancelada'
+      (r) =>
+        normalizeCourseId(r.courseId) === normalizeCourseId(course.id) &&
+        String(r.status || '').trim().toLowerCase() !== 'cancelada'
     );
     if (alreadyEnrolled) {
       setFormError(
@@ -447,12 +450,16 @@ export function PublicPortal({
         status: 'Confirmada',
       };
       await onRegistrationCreated(demoReg);
-      setConfirmedProtocol({ protocol: demoProtocol, courseTitle: course.title });
+      setConfirmedProtocol({
+        protocol: demoProtocol,
+        courseTitle: course.title,
+        isLocalOnly: true,
+      });
       setPhone('');
       setChurch('');
       setLgpdAccepted(false);
       onNotify(
-        `Inscrição confirmada! Protocolo ${demoProtocol}.`,
+        `Inscrição registrada neste navegador (Protocolo ${demoProtocol}). Publique a grade na nuvem para sincronizar em todos os dispositivos.`,
         'success'
       );
       return;
@@ -900,7 +907,9 @@ export function PublicPortal({
               );
               const isExpanded = expandedCourseId === course.id;
               const isAlreadyEnrolled = myRegistrations.some(
-                (r) => r.courseId === course.id && r.status !== 'Cancelada'
+                (r) =>
+                  normalizeCourseId(r.courseId) === normalizeCourseId(course.id) &&
+                  String(r.status || '').trim().toLowerCase() !== 'cancelada'
               );
               const isAvailable = course.status === 'Aberto' && seatsLeft > 0;
               const statusMeta = getEnrollmentStatusMeta(
@@ -1502,6 +1511,14 @@ export function PublicPortal({
                     </button>
                   </div>
 
+                  {confirmedProtocol.isLocalOnly && (
+                    <div className="mt-5 max-w-md mx-auto bg-[#FAF4E6] border border-[#E5C170]/60 rounded-xl px-4 py-3 text-xs text-[#46534C] text-left">
+                      <strong className="text-[#17201B]">Aviso de sincronização:</strong>{' '}
+                      A grade oficial ainda não foi publicada na nuvem. Esta inscrição está salva apenas neste navegador. Para sincronizar em todos os navegadores e dispositivos, a coordenação deve clicar em{' '}
+                      <strong className="text-[#17201B]">Publicar Grade na Nuvem</strong> no Painel Administrativo.
+                    </div>
+                  )}
+
                   <div className="mt-8 flex flex-wrap items-center justify-center gap-3">
                     <button
                       type="button"
@@ -1616,6 +1633,16 @@ export function PublicPortal({
                         })}
                       </select>
                     </div>
+
+                    {selectedCourseId && isDemoId(selectedCourseId) && (
+                      <div className="bg-[#FAF4E6] border border-[#E5C170]/60 rounded-lg px-3.5 py-2.5 text-xs text-[#46534C] flex items-start gap-2">
+                        <AlertCircle className="w-4 h-4 text-[#9A6F1C] shrink-0 mt-0.5" aria-hidden="true" />
+                        <span>
+                          Estes cursos ainda estão em modo de demonstração local. As inscrições só sincronizam entre todos os navegadores e usuários após a equipe clicar em{' '}
+                          <strong className="text-[#17201B]">Publicar Grade na Nuvem</strong> no Painel Administrativo.
+                        </span>
+                      </div>
+                    )}
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                       <div>
