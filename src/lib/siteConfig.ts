@@ -565,7 +565,26 @@ export async function saveSiteConfigToFirestore(
   });
 }
 
-// ─── Passcode Verifier (Salted SHA-256) ─────────────────────────────────────
+// ─── Passcode Verifier (Salted SHA-256 + Firestore Cross-Browser Sync) ─────
+
+const ACCESS_CONTROL_DOC_ID = 'accessControl';
+const HEX_64_RE = /^[a-f0-9]{64}$/;
+
+export interface CloudAccessPasscodes {
+  adminHash?: string | null;
+  instructorHash?: string | null;
+  updatedAtIso?: string;
+}
+
+export interface PasscodeWriterAuth {
+  uid: string;
+  displayName?: string | null;
+}
+
+export interface PasscodeMutationResult {
+  syncedToCloud: boolean;
+  cloudError?: string;
+}
 
 async function sha256Hex(value: string): Promise<string> {
   const encoded = new TextEncoder().encode(PASSCODE_SALT + value);
@@ -575,46 +594,148 @@ async function sha256Hex(value: string): Promise<string> {
     .join('');
 }
 
-function getActivePasscodeHash(): string {
+function readLocalHash(storageKey: string): string | null {
   try {
-    const custom = localStorage.getItem(PASSCODE_STORAGE_KEY);
-    if (custom && /^[a-f0-9]{64}$/.test(custom)) {
+    const custom = localStorage.getItem(storageKey);
+    if (custom && HEX_64_RE.test(custom)) {
       return custom;
     }
   } catch {
-    // Fallback to default hash
+    // Ignore storage access errors
   }
-  return DEFAULT_PASSCODE_HASH;
+  return null;
+}
+
+function writeLocalHash(storageKey: string, hash: string | null): void {
+  try {
+    if (hash && HEX_64_RE.test(hash)) {
+      localStorage.setItem(storageKey, hash);
+    } else {
+      localStorage.removeItem(storageKey);
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
+
+function getActivePasscodeHash(): string {
+  return readLocalHash(PASSCODE_STORAGE_KEY) || DEFAULT_PASSCODE_HASH;
 }
 
 export function hasCustomAdminPasscode(): boolean {
-  try {
-    const custom = localStorage.getItem(PASSCODE_STORAGE_KEY);
-    return Boolean(custom && /^[a-f0-9]{64}$/.test(custom));
-  } catch {
-    return false;
-  }
+  return Boolean(readLocalHash(PASSCODE_STORAGE_KEY));
 }
 
 function getActiveInstructorPasscodeHash(): string {
-  try {
-    const custom = localStorage.getItem(INSTRUCTOR_PASSCODE_STORAGE_KEY);
-    if (custom && /^[a-f0-9]{64}$/.test(custom)) {
-      return custom;
-    }
-  } catch {
-    // Fallback to default instructor hash
-  }
-  return INSTRUCTOR_PASSCODE_HASH;
+  return readLocalHash(INSTRUCTOR_PASSCODE_STORAGE_KEY) || INSTRUCTOR_PASSCODE_HASH;
 }
 
 export function hasCustomInstructorPasscode(): boolean {
+  return Boolean(readLocalHash(INSTRUCTOR_PASSCODE_STORAGE_KEY));
+}
+
+export function getLocalCustomPasscodes(): CloudAccessPasscodes {
+  return {
+    adminHash: readLocalHash(PASSCODE_STORAGE_KEY),
+    instructorHash: readLocalHash(INSTRUCTOR_PASSCODE_STORAGE_KEY),
+  };
+}
+
+/**
+ * Loads the cloud-synced passcode hashes from Firestore (`siteConfig/accessControl`).
+ * Returns:
+ * - `CloudAccessPasscodes` if the document exists in Firestore
+ * - `null` if the document does not exist yet
+ * - `undefined` if Firestore could not be reached (offline/error)
+ */
+export async function loadAccessPasscodeConfigFromFirestore(): Promise<
+  CloudAccessPasscodes | null | undefined
+> {
   try {
-    const custom = localStorage.getItem(INSTRUCTOR_PASSCODE_STORAGE_KEY);
-    return Boolean(custom && /^[a-f0-9]{64}$/.test(custom));
+    const snap = await getDoc(doc(db, 'siteConfig', ACCESS_CONTROL_DOC_ID));
+    if (!snap.exists()) return null;
+    const data = snap.data() as { payloadJson?: string };
+    if (!data.payloadJson) return null;
+    const parsed = JSON.parse(data.payloadJson) as Partial<CloudAccessPasscodes>;
+    const hasAdminField = Object.prototype.hasOwnProperty.call(
+      parsed,
+      'adminHash'
+    );
+    const hasInstructorField = Object.prototype.hasOwnProperty.call(
+      parsed,
+      'instructorHash'
+    );
+    const result: CloudAccessPasscodes = {
+      updatedAtIso:
+        typeof parsed.updatedAtIso === 'string'
+          ? parsed.updatedAtIso
+          : undefined,
+    };
+
+    if (hasAdminField) {
+      const adminHash =
+        typeof parsed.adminHash === 'string' && HEX_64_RE.test(parsed.adminHash)
+          ? parsed.adminHash
+          : null;
+      writeLocalHash(PASSCODE_STORAGE_KEY, adminHash);
+      result.adminHash = adminHash;
+    }
+
+    if (hasInstructorField) {
+      const instructorHash =
+        typeof parsed.instructorHash === 'string' &&
+        HEX_64_RE.test(parsed.instructorHash)
+          ? parsed.instructorHash
+          : null;
+      writeLocalHash(INSTRUCTOR_PASSCODE_STORAGE_KEY, instructorHash);
+      result.instructorHash = instructorHash;
+    }
+
+    return result;
   } catch {
-    return false;
+    return undefined;
   }
+}
+
+async function saveAccessPasscodeConfigToFirestore(
+  patch: Partial<Pick<CloudAccessPasscodes, 'adminHash' | 'instructorHash'>>,
+  auth: PasscodeWriterAuth
+): Promise<CloudAccessPasscodes> {
+  const existingCloud = await loadAccessPasscodeConfigFromFirestore();
+  if (existingCloud === undefined) {
+    throw new Error(
+      'Não foi possível conectar à nuvem agora. Verifique sua conexão e tente novamente.'
+    );
+  }
+  const next: Record<string, string | null> = {
+    updatedAtIso: new Date().toISOString(),
+  };
+
+  if (patch.adminHash !== undefined) {
+    next.adminHash = patch.adminHash;
+  } else if (existingCloud && existingCloud.adminHash !== undefined) {
+    next.adminHash = existingCloud.adminHash;
+  }
+
+  if (patch.instructorHash !== undefined) {
+    next.instructorHash = patch.instructorHash;
+  } else if (existingCloud && existingCloud.instructorHash !== undefined) {
+    next.instructorHash = existingCloud.instructorHash;
+  }
+
+  await setDoc(doc(db, 'siteConfig', ACCESS_CONTROL_DOC_ID), {
+    version: 1,
+    payloadJson: JSON.stringify(next),
+    updatedBy: auth.uid,
+    updatedByName: clampStr(auth.displayName || 'Administrador', 120),
+    updatedAt: serverTimestamp(),
+  });
+
+  return {
+    adminHash: next.adminHash ?? null,
+    instructorHash: next.instructorHash ?? null,
+    updatedAtIso: next.updatedAtIso || undefined,
+  };
 }
 
 function constantTimeEqual(a: string, b: string): boolean {
@@ -631,12 +752,26 @@ export type RestrictedPanelRole = 'admin' | 'instructor';
 export async function verifyAccessPasscode(
   input: string
 ): Promise<RestrictedPanelRole | null> {
-  if (!input || input.length > 128) return null;
-  const computed = await sha256Hex(input);
-  if (constantTimeEqual(computed, getActivePasscodeHash())) {
+  const normalized = (input || '').trim();
+  if (!normalized || normalized.length > 128) return null;
+
+  // Always check Firestore first so password changes made by the admin
+  // immediately apply across all browsers and devices (even before login).
+  const cloud = await loadAccessPasscodeConfigFromFirestore();
+  const activeAdminHash =
+    cloud !== undefined
+      ? cloud?.adminHash || DEFAULT_PASSCODE_HASH
+      : getActivePasscodeHash();
+  const activeInstructorHash =
+    cloud !== undefined
+      ? cloud?.instructorHash || INSTRUCTOR_PASSCODE_HASH
+      : getActiveInstructorPasscodeHash();
+
+  const computed = await sha256Hex(normalized);
+  if (constantTimeEqual(computed, activeAdminHash)) {
     return 'admin';
   }
-  if (constantTimeEqual(computed, getActiveInstructorPasscodeHash())) {
+  if (constantTimeEqual(computed, activeInstructorHash)) {
     return 'instructor';
   }
   return null;
@@ -646,42 +781,147 @@ export async function verifyAdminPasscode(input: string): Promise<boolean> {
   return (await verifyAccessPasscode(input)) === 'admin';
 }
 
-export async function setCustomAdminPasscode(nextPassword: string): Promise<void> {
+export async function setCustomAdminPasscode(
+  nextPassword: string,
+  auth?: PasscodeWriterAuth | null
+): Promise<PasscodeMutationResult> {
   const trimmed = nextPassword.trim();
   if (trimmed.length < 6) {
     throw new Error('A nova senha precisa ter pelo menos 6 caracteres.');
   }
+  const cloud = await loadAccessPasscodeConfigFromFirestore();
+  const currentInstructorHash =
+    cloud !== undefined
+      ? cloud?.instructorHash || INSTRUCTOR_PASSCODE_HASH
+      : getActiveInstructorPasscodeHash();
+
   const hash = await sha256Hex(trimmed);
-  if (constantTimeEqual(hash, getActiveInstructorPasscodeHash())) {
+  if (constantTimeEqual(hash, currentInstructorHash)) {
     throw new Error(
       'A senha do Administrador não pode ser igual à senha atual do Instrutor.'
     );
   }
-  localStorage.setItem(PASSCODE_STORAGE_KEY, hash);
+
+  writeLocalHash(PASSCODE_STORAGE_KEY, hash);
+  if (!auth?.uid) {
+    return { syncedToCloud: false };
+  }
+  try {
+    await saveAccessPasscodeConfigToFirestore({ adminHash: hash }, auth);
+    return { syncedToCloud: true };
+  } catch (err) {
+    return {
+      syncedToCloud: false,
+      cloudError:
+        err instanceof Error ? err.message : 'Erro ao sincronizar na nuvem.',
+    };
+  }
 }
 
-export function resetCustomAdminPasscode(): void {
-  localStorage.removeItem(PASSCODE_STORAGE_KEY);
+export async function resetCustomAdminPasscode(
+  auth?: PasscodeWriterAuth | null
+): Promise<PasscodeMutationResult> {
+  writeLocalHash(PASSCODE_STORAGE_KEY, null);
+  if (!auth?.uid) {
+    return { syncedToCloud: false };
+  }
+  try {
+    await saveAccessPasscodeConfigToFirestore({ adminHash: null }, auth);
+    return { syncedToCloud: true };
+  } catch (err) {
+    return {
+      syncedToCloud: false,
+      cloudError:
+        err instanceof Error ? err.message : 'Erro ao sincronizar na nuvem.',
+    };
+  }
 }
 
 export async function setCustomInstructorPasscode(
-  nextPassword: string
-): Promise<void> {
+  nextPassword: string,
+  auth?: PasscodeWriterAuth | null
+): Promise<PasscodeMutationResult> {
   const trimmed = nextPassword.trim();
   if (trimmed.length < 6) {
     throw new Error('A nova senha precisa ter pelo menos 6 caracteres.');
   }
+  const cloud = await loadAccessPasscodeConfigFromFirestore();
+  const currentAdminHash =
+    cloud !== undefined
+      ? cloud?.adminHash || DEFAULT_PASSCODE_HASH
+      : getActivePasscodeHash();
+
   const hash = await sha256Hex(trimmed);
-  if (constantTimeEqual(hash, getActivePasscodeHash())) {
+  if (constantTimeEqual(hash, currentAdminHash)) {
     throw new Error(
       'A senha do Instrutor não pode ser igual à senha atual do Administrador.'
     );
   }
-  localStorage.setItem(INSTRUCTOR_PASSCODE_STORAGE_KEY, hash);
+
+  writeLocalHash(INSTRUCTOR_PASSCODE_STORAGE_KEY, hash);
+  if (!auth?.uid) {
+    return { syncedToCloud: false };
+  }
+  try {
+    await saveAccessPasscodeConfigToFirestore({ instructorHash: hash }, auth);
+    return { syncedToCloud: true };
+  } catch (err) {
+    return {
+      syncedToCloud: false,
+      cloudError:
+        err instanceof Error ? err.message : 'Erro ao sincronizar na nuvem.',
+    };
+  }
 }
 
-export function resetCustomInstructorPasscode(): void {
-  localStorage.removeItem(INSTRUCTOR_PASSCODE_STORAGE_KEY);
+export async function resetCustomInstructorPasscode(
+  auth?: PasscodeWriterAuth | null
+): Promise<PasscodeMutationResult> {
+  writeLocalHash(INSTRUCTOR_PASSCODE_STORAGE_KEY, null);
+  if (!auth?.uid) {
+    return { syncedToCloud: false };
+  }
+  try {
+    await saveAccessPasscodeConfigToFirestore({ instructorHash: null }, auth);
+    return { syncedToCloud: true };
+  } catch (err) {
+    return {
+      syncedToCloud: false,
+      cloudError:
+        err instanceof Error ? err.message : 'Erro ao sincronizar na nuvem.',
+    };
+  }
+}
+
+export async function publishLocalPasscodeToCloud(
+  target: RestrictedPanelRole,
+  auth: PasscodeWriterAuth
+): Promise<void> {
+  const localHash =
+    target === 'admin'
+      ? readLocalHash(PASSCODE_STORAGE_KEY)
+      : readLocalHash(INSTRUCTOR_PASSCODE_STORAGE_KEY);
+  if (!localHash) {
+    throw new Error('Não há senha personalizada local para publicar.');
+  }
+  const cloud = await loadAccessPasscodeConfigFromFirestore();
+  const otherHash =
+    target === 'admin'
+      ? cloud?.instructorHash || INSTRUCTOR_PASSCODE_HASH
+      : cloud?.adminHash || DEFAULT_PASSCODE_HASH;
+  if (constantTimeEqual(localHash, otherHash)) {
+    throw new Error(
+      target === 'admin'
+        ? 'A senha local do Administrador é igual à senha do Instrutor na nuvem.'
+        : 'A senha local do Instrutor é igual à senha do Administrador na nuvem.'
+    );
+  }
+  await saveAccessPasscodeConfigToFirestore(
+    target === 'admin'
+      ? { adminHash: localHash }
+      : { instructorHash: localHash },
+    auth
+  );
 }
 
 // ─── Backup Helpers (Real-Time Local + Cloud Sync) ──────────────────────────

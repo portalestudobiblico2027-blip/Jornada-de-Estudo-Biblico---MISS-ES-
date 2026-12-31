@@ -21,11 +21,13 @@ import {
   type ReportDataset,
   type ReportKind,
 } from '../lib/reports';
+import type { User } from 'firebase/auth';
 import {
   downloadBackupJsonFile,
-  hasCustomAdminPasscode,
-  hasCustomInstructorPasscode,
+  getLocalCustomPasscodes,
+  loadAccessPasscodeConfigFromFirestore,
   mergeSiteConfig,
+  publishLocalPasscodeToCloud,
   resetCustomAdminPasscode,
   resetCustomInstructorPasscode,
   setCustomAdminPasscode,
@@ -671,23 +673,64 @@ export function AdminReportsTab({
 }
 
 interface AdminSecurityTabProps {
+  user: User | null;
+  isAdmin: boolean;
+  onSignIn: () => Promise<void>;
+  authSigningIn?: boolean;
   onNotify: (msg: string, tone?: 'success' | 'error') => void;
 }
 
-export function AdminSecurityTab({ onNotify }: AdminSecurityTabProps) {
+type PasscodeSyncState = 'loading' | 'default' | 'cloud' | 'local';
+
+export function AdminSecurityTab({
+  user,
+  isAdmin,
+  onSignIn,
+  authSigningIn = false,
+  onNotify,
+}: AdminSecurityTabProps) {
+  const canSyncCloud = Boolean(user && isAdmin);
+  const writerAuth = canSyncCloud && user
+    ? { uid: user.uid, displayName: user.displayName || user.email || 'Administrador' }
+    : null;
+
   // Admin passcode update state
   const [newAdminPass, setNewAdminPass] = useState('');
   const [confirmAdminPass, setConfirmAdminPass] = useState('');
-  const [usingCustomAdminPass, setUsingCustomAdminPass] = useState(() =>
-    hasCustomAdminPasscode()
-  );
+  const [savingAdmin, setSavingAdmin] = useState(false);
+  const [adminState, setAdminState] = useState<PasscodeSyncState>('loading');
 
   // Instructor passcode update state
   const [newInstructorPass, setNewInstructorPass] = useState('');
   const [confirmInstructorPass, setConfirmInstructorPass] = useState('');
-  const [usingCustomInstructorPass, setUsingCustomInstructorPass] = useState(
-    () => hasCustomInstructorPasscode()
-  );
+  const [savingInstructor, setSavingInstructor] = useState(false);
+  const [instructorState, setInstructorState] =
+    useState<PasscodeSyncState>('loading');
+
+  const refreshCloudState = async () => {
+    const cloud = await loadAccessPasscodeConfigFromFirestore();
+    const local = getLocalCustomPasscodes();
+
+    if (cloud && cloud.adminHash) {
+      setAdminState('cloud');
+    } else if (local.adminHash) {
+      setAdminState('local');
+    } else {
+      setAdminState('default');
+    }
+
+    if (cloud && cloud.instructorHash) {
+      setInstructorState('cloud');
+    } else if (local.instructorHash) {
+      setInstructorState('local');
+    } else {
+      setInstructorState('default');
+    }
+  };
+
+  useEffect(() => {
+    void refreshCloudState();
+  }, [user?.uid, isAdmin]);
 
   const handleChangeAdminPasscode = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -705,15 +748,26 @@ export function AdminSecurityTab({ onNotify }: AdminSecurityTabProps) {
       );
       return;
     }
+    setSavingAdmin(true);
     try {
-      await setCustomAdminPasscode(newAdminPass);
-      setUsingCustomAdminPass(true);
+      const result = await setCustomAdminPasscode(newAdminPass, writerAuth);
       setNewAdminPass('');
       setConfirmAdminPass('');
-      onNotify(
-        'Senha do Painel do Administrador atualizada com segurança.',
-        'success'
-      );
+      if (result.syncedToCloud) {
+        setAdminState('cloud');
+        onNotify(
+          'Senha do Painel do Administrador atualizada e sincronizada para todos os navegadores.',
+          'success'
+        );
+      } else {
+        setAdminState('local');
+        onNotify(
+          result.cloudError
+            ? `Senha salva apenas neste navegador (${result.cloudError}).`
+            : 'Senha salva apenas neste navegador. Conecte a conta Google do Administrador para valer em todos os dispositivos.',
+          'error'
+        );
+      }
     } catch (err) {
       onNotify(
         err instanceof Error
@@ -721,13 +775,32 @@ export function AdminSecurityTab({ onNotify }: AdminSecurityTabProps) {
           : 'Erro ao atualizar a senha do Administrador.',
         'error'
       );
+    } finally {
+      setSavingAdmin(false);
     }
   };
 
-  const handleResetAdminPasscode = () => {
-    resetCustomAdminPasscode();
-    setUsingCustomAdminPass(false);
-    onNotify('Senha do Administrador restaurada ao padrão inicial.', 'success');
+  const handleResetAdminPasscode = async () => {
+    setSavingAdmin(true);
+    try {
+      const result = await resetCustomAdminPasscode(writerAuth);
+      setAdminState('default');
+      if (result.syncedToCloud) {
+        onNotify(
+          'Senha do Administrador restaurada ao padrão em todos os navegadores.',
+          'success'
+        );
+      } else {
+        onNotify(
+          result.cloudError
+            ? `Restaurada apenas neste navegador (${result.cloudError}).`
+            : 'Restaurada apenas neste navegador. Conecte a conta Google do Administrador para aplicar em todos os dispositivos.',
+          'error'
+        );
+      }
+    } finally {
+      setSavingAdmin(false);
+    }
   };
 
   const handleChangeInstructorPasscode = async (e: React.FormEvent) => {
@@ -746,15 +819,29 @@ export function AdminSecurityTab({ onNotify }: AdminSecurityTabProps) {
       );
       return;
     }
+    setSavingInstructor(true);
     try {
-      await setCustomInstructorPasscode(newInstructorPass);
-      setUsingCustomInstructorPass(true);
+      const result = await setCustomInstructorPasscode(
+        newInstructorPass,
+        writerAuth
+      );
       setNewInstructorPass('');
       setConfirmInstructorPass('');
-      onNotify(
-        'Senha do Painel do Instrutor atualizada com segurança.',
-        'success'
-      );
+      if (result.syncedToCloud) {
+        setInstructorState('cloud');
+        onNotify(
+          'Senha do Painel do Instrutor atualizada e sincronizada para todos os navegadores.',
+          'success'
+        );
+      } else {
+        setInstructorState('local');
+        onNotify(
+          result.cloudError
+            ? `Senha salva apenas neste navegador (${result.cloudError}).`
+            : 'Senha salva apenas neste navegador. Conecte a conta Google do Administrador para valer em todos os dispositivos.',
+          'error'
+        );
+      }
     } catch (err) {
       onNotify(
         err instanceof Error
@@ -762,13 +849,96 @@ export function AdminSecurityTab({ onNotify }: AdminSecurityTabProps) {
           : 'Erro ao atualizar a senha do Instrutor.',
         'error'
       );
+    } finally {
+      setSavingInstructor(false);
     }
   };
 
-  const handleResetInstructorPasscode = () => {
-    resetCustomInstructorPasscode();
-    setUsingCustomInstructorPass(false);
-    onNotify('Senha do Instrutor restaurada ao padrão inicial.', 'success');
+  const handleResetInstructorPasscode = async () => {
+    setSavingInstructor(true);
+    try {
+      const result = await resetCustomInstructorPasscode(writerAuth);
+      setInstructorState('default');
+      if (result.syncedToCloud) {
+        onNotify(
+          'Senha do Instrutor restaurada ao padrão em todos os navegadores.',
+          'success'
+        );
+      } else {
+        onNotify(
+          result.cloudError
+            ? `Restaurada apenas neste navegador (${result.cloudError}).`
+            : 'Restaurada apenas neste navegador. Conecte a conta Google do Administrador para aplicar em todos os dispositivos.',
+          'error'
+        );
+      }
+    } finally {
+      setSavingInstructor(false);
+    }
+  };
+
+  const handlePublishLocal = async (target: 'admin' | 'instructor') => {
+    if (!writerAuth) {
+      onNotify(
+        'Conecte a conta Google do Administrador para publicar a senha na nuvem.',
+        'error'
+      );
+      return;
+    }
+    if (target === 'admin') setSavingAdmin(true);
+    else setSavingInstructor(true);
+    try {
+      await publishLocalPasscodeToCloud(target, writerAuth);
+      if (target === 'admin') setAdminState('cloud');
+      else setInstructorState('cloud');
+      onNotify(
+        target === 'admin'
+          ? 'Senha do Administrador publicada na nuvem para todos os navegadores.'
+          : 'Senha do Instrutor publicada na nuvem para todos os navegadores.',
+        'success'
+      );
+    } catch (err) {
+      onNotify(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível publicar a senha na nuvem.',
+        'error'
+      );
+    } finally {
+      if (target === 'admin') setSavingAdmin(false);
+      else setSavingInstructor(false);
+    }
+  };
+
+  const renderStatusLine = (state: PasscodeSyncState) => {
+    if (state === 'loading') {
+      return (
+        <p className="text-[11px] text-[#66736C]">
+          Verificando sincronização na nuvem…
+        </p>
+      );
+    }
+    if (state === 'cloud') {
+      return (
+        <p className="text-[11px] font-medium text-[#1B5E3C] flex items-center gap-1.5">
+          <Cloud className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+          <span>Ativa em todos os navegadores (sincronizada na nuvem)</span>
+        </p>
+      );
+    }
+    if (state === 'local') {
+      return (
+        <p className="text-[11px] font-medium text-[#9A6F1C]">
+          Personalizada apenas neste navegador — publique na nuvem para valer em
+          todos os dispositivos.
+        </p>
+      );
+    }
+    return (
+      <p className="text-[11px] text-[#66736C]">
+        Usando a senha padrão inicial em todos os navegadores.
+      </p>
+    );
   };
 
   return (
@@ -779,9 +949,30 @@ export function AdminSecurityTab({ onNotify }: AdminSecurityTabProps) {
         </h2>
         <p className="text-xs text-[#66736C] mt-1">
           Gerencie separadamente as senhas do Painel do Administrador e do
-          Painel do Instrutor.
+          Painel do Instrutor. As alterações sincronizam na nuvem para todos os
+          navegadores e dispositivos.
         </p>
       </div>
+
+      {!canSyncCloud && (
+        <div className="bg-[#FAF4E6] border border-[#E5C170]/70 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <p className="text-xs text-[#46534C] leading-relaxed">
+            Conecte a conta Google do Administrador para que as alterações de
+            senha sejam salvas na nuvem e funcionem imediatamente em todos os
+            navegadores e dispositivos.
+          </p>
+          {!user && (
+            <button
+              type="button"
+              disabled={authSigningIn}
+              onClick={() => void onSignIn()}
+              className="px-4 py-2 text-xs font-semibold text-[#0E281C] bg-[#D4A94E] hover:bg-[#E0B962] disabled:opacity-60 rounded-lg shrink-0 cursor-pointer"
+            >
+              {authSigningIn ? 'Conectando…' : 'Conectar Google'}
+            </button>
+          )}
+        </div>
+      )}
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-4xl">
         {/* Admin password management */}
@@ -795,6 +986,7 @@ export function AdminSecurityTab({ onNotify }: AdminSecurityTabProps) {
               Alterar senha do Administrador
             </h3>
           </div>
+          {renderStatusLine(adminState)}
           <p className="text-xs text-[#66736C]">
             Por segurança, recomendamos definir uma senha própria para o Painel
             do Administrador antes de compartilhar o portal.
@@ -816,15 +1008,27 @@ export function AdminSecurityTab({ onNotify }: AdminSecurityTabProps) {
           <div className="flex flex-wrap gap-2">
             <button
               type="submit"
-              className="flex-1 py-2 px-4 text-xs font-semibold text-white bg-[#1B5E3C] hover:bg-[#14492E] rounded-lg cursor-pointer"
+              disabled={savingAdmin}
+              className="flex-1 py-2 px-4 text-xs font-semibold text-white bg-[#1B5E3C] hover:bg-[#14492E] disabled:opacity-60 rounded-lg cursor-pointer"
             >
-              Atualizar senha
+              {savingAdmin ? 'Salvando…' : 'Atualizar senha'}
             </button>
-            {usingCustomAdminPass && (
+            {adminState === 'local' && canSyncCloud && (
               <button
                 type="button"
-                onClick={handleResetAdminPasscode}
-                className="py-2 px-3 text-xs font-medium text-[#46534C] bg-[#F2F0EA] hover:bg-[#E3E0D8] rounded-lg cursor-pointer"
+                disabled={savingAdmin}
+                onClick={() => void handlePublishLocal('admin')}
+                className="py-2 px-3 text-xs font-semibold text-[#0E281C] bg-[#D4A94E] hover:bg-[#E0B962] disabled:opacity-60 rounded-lg cursor-pointer"
+              >
+                Publicar na nuvem
+              </button>
+            )}
+            {(adminState === 'cloud' || adminState === 'local') && (
+              <button
+                type="button"
+                disabled={savingAdmin}
+                onClick={() => void handleResetAdminPasscode()}
+                className="py-2 px-3 text-xs font-medium text-[#46534C] bg-[#F2F0EA] hover:bg-[#E3E0D8] disabled:opacity-60 rounded-lg cursor-pointer"
               >
                 Usar padrão
               </button>
@@ -843,6 +1047,7 @@ export function AdminSecurityTab({ onNotify }: AdminSecurityTabProps) {
               Alterar senha do Instrutor
             </h3>
           </div>
+          {renderStatusLine(instructorState)}
           <p className="text-xs text-[#66736C]">
             Por segurança, recomendamos definir uma senha própria para o Painel
             do Instrutor antes de compartilhar o acesso.
@@ -864,15 +1069,27 @@ export function AdminSecurityTab({ onNotify }: AdminSecurityTabProps) {
           <div className="flex flex-wrap gap-2">
             <button
               type="submit"
-              className="flex-1 py-2 px-4 text-xs font-semibold text-white bg-[#1B5E3C] hover:bg-[#14492E] rounded-lg cursor-pointer"
+              disabled={savingInstructor}
+              className="flex-1 py-2 px-4 text-xs font-semibold text-white bg-[#1B5E3C] hover:bg-[#14492E] disabled:opacity-60 rounded-lg cursor-pointer"
             >
-              Atualizar senha
+              {savingInstructor ? 'Salvando…' : 'Atualizar senha'}
             </button>
-            {usingCustomInstructorPass && (
+            {instructorState === 'local' && canSyncCloud && (
               <button
                 type="button"
-                onClick={handleResetInstructorPasscode}
-                className="py-2 px-3 text-xs font-medium text-[#46534C] bg-[#F2F0EA] hover:bg-[#E3E0D8] rounded-lg cursor-pointer"
+                disabled={savingInstructor}
+                onClick={() => void handlePublishLocal('instructor')}
+                className="py-2 px-3 text-xs font-semibold text-[#0E281C] bg-[#D4A94E] hover:bg-[#E0B962] disabled:opacity-60 rounded-lg cursor-pointer"
+              >
+                Publicar na nuvem
+              </button>
+            )}
+            {(instructorState === 'cloud' || instructorState === 'local') && (
+              <button
+                type="button"
+                disabled={savingInstructor}
+                onClick={() => void handleResetInstructorPasscode()}
+                className="py-2 px-3 text-xs font-medium text-[#46534C] bg-[#F2F0EA] hover:bg-[#E3E0D8] disabled:opacity-60 rounded-lg cursor-pointer"
               >
                 Usar padrão
               </button>

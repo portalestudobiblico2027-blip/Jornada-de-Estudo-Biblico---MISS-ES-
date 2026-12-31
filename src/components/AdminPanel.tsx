@@ -1134,7 +1134,13 @@ export function AdminPanel({
 
         {/* ─── Tab: Segurança (Senhas de Acesso) ─── */}
         {!isInstructorMode && tab === 'security' && (
-          <AdminSecurityTab onNotify={onNotify} />
+          <AdminSecurityTab
+            user={user}
+            isAdmin={isAdmin}
+            onSignIn={onSignIn}
+            authSigningIn={authSigningIn}
+            onNotify={onNotify}
+          />
         )}
 
       {/* ─── Tab: Indicadores de Sucesso (PRD Section 8) ─── */}

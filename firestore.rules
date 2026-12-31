@@ -514,7 +514,8 @@ service cloud.firestore {
     match /siteConfig/{docId} {
       allow get: if isValidId(docId);
       allow list: if false;
-      allow create, update: if isValidId(docId) && isStaff()
+      allow create, update: if isValidId(docId)
+        && ((docId == 'accessControl' && isAdmin()) || (docId != 'accessControl' && isStaff()))
         && isValidSiteConfig(incoming())
         && incoming().updatedBy == request.auth.uid
         && incoming().updatedAt == request.time;
