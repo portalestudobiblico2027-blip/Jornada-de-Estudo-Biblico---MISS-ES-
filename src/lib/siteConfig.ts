@@ -27,10 +27,14 @@ const SITE_CONFIG_STORAGE_KEY = 'jeb2027_site_config_v2';
 const LEGACY_SITE_CONFIG_KEYS = ['jeb2027_site_config_v1'];
 const LOCAL_BACKUPS_STORAGE_KEY = 'jeb2027_backups_v1';
 const PASSCODE_STORAGE_KEY = 'jeb2027_admin_hash_v1';
+const INSTRUCTOR_PASSCODE_STORAGE_KEY = 'jeb2027_instructor_hash_v1';
 const PASSCODE_SALT = 'jeb2027-admin-gate-v1:';
 // Salted SHA-256 hash of the initial administrator access code (no plaintext stored)
 const DEFAULT_PASSCODE_HASH =
   '4478674ec1e61f67da7549223513a2f74d0c135c271b0d8899ac938db3da3b20';
+// Salted SHA-256 hash of the initial instructor panel access code (no plaintext stored)
+const INSTRUCTOR_PASSCODE_HASH =
+  '81a2dd9d32df504365f39b54a5de8561f69f073a60119541c2c031b707b39e63';
 
 const BUILD_ASSET_SUFFIX =
   typeof __APP_BUILD_ID__ === 'string' &&
@@ -592,16 +596,54 @@ export function hasCustomAdminPasscode(): boolean {
   }
 }
 
-export async function verifyAdminPasscode(input: string): Promise<boolean> {
-  if (!input || input.length > 128) return false;
-  const computed = await sha256Hex(input);
-  const expected = getActivePasscodeHash();
-  if (computed.length !== expected.length) return false;
+function getActiveInstructorPasscodeHash(): string {
+  try {
+    const custom = localStorage.getItem(INSTRUCTOR_PASSCODE_STORAGE_KEY);
+    if (custom && /^[a-f0-9]{64}$/.test(custom)) {
+      return custom;
+    }
+  } catch {
+    // Fallback to default instructor hash
+  }
+  return INSTRUCTOR_PASSCODE_HASH;
+}
+
+export function hasCustomInstructorPasscode(): boolean {
+  try {
+    const custom = localStorage.getItem(INSTRUCTOR_PASSCODE_STORAGE_KEY);
+    return Boolean(custom && /^[a-f0-9]{64}$/.test(custom));
+  } catch {
+    return false;
+  }
+}
+
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
   let diff = 0;
-  for (let i = 0; i < computed.length; i += 1) {
-    diff |= computed.charCodeAt(i) ^ expected.charCodeAt(i);
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
   }
   return diff === 0;
+}
+
+export type RestrictedPanelRole = 'admin' | 'instructor';
+
+export async function verifyAccessPasscode(
+  input: string
+): Promise<RestrictedPanelRole | null> {
+  if (!input || input.length > 128) return null;
+  const computed = await sha256Hex(input);
+  if (constantTimeEqual(computed, getActivePasscodeHash())) {
+    return 'admin';
+  }
+  if (constantTimeEqual(computed, getActiveInstructorPasscodeHash())) {
+    return 'instructor';
+  }
+  return null;
+}
+
+export async function verifyAdminPasscode(input: string): Promise<boolean> {
+  return (await verifyAccessPasscode(input)) === 'admin';
 }
 
 export async function setCustomAdminPasscode(nextPassword: string): Promise<void> {
@@ -610,11 +652,36 @@ export async function setCustomAdminPasscode(nextPassword: string): Promise<void
     throw new Error('A nova senha precisa ter pelo menos 6 caracteres.');
   }
   const hash = await sha256Hex(trimmed);
+  if (constantTimeEqual(hash, getActiveInstructorPasscodeHash())) {
+    throw new Error(
+      'A senha do Administrador não pode ser igual à senha atual do Instrutor.'
+    );
+  }
   localStorage.setItem(PASSCODE_STORAGE_KEY, hash);
 }
 
 export function resetCustomAdminPasscode(): void {
   localStorage.removeItem(PASSCODE_STORAGE_KEY);
+}
+
+export async function setCustomInstructorPasscode(
+  nextPassword: string
+): Promise<void> {
+  const trimmed = nextPassword.trim();
+  if (trimmed.length < 6) {
+    throw new Error('A nova senha precisa ter pelo menos 6 caracteres.');
+  }
+  const hash = await sha256Hex(trimmed);
+  if (constantTimeEqual(hash, getActivePasscodeHash())) {
+    throw new Error(
+      'A senha do Instrutor não pode ser igual à senha atual do Administrador.'
+    );
+  }
+  localStorage.setItem(INSTRUCTOR_PASSCODE_STORAGE_KEY, hash);
+}
+
+export function resetCustomInstructorPasscode(): void {
+  localStorage.removeItem(INSTRUCTOR_PASSCODE_STORAGE_KEY);
 }
 
 // ─── Backup Helpers (Real-Time Local + Cloud Sync) ──────────────────────────

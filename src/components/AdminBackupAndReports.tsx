@@ -24,9 +24,12 @@ import {
 import {
   downloadBackupJsonFile,
   hasCustomAdminPasscode,
+  hasCustomInstructorPasscode,
   mergeSiteConfig,
   resetCustomAdminPasscode,
+  resetCustomInstructorPasscode,
   setCustomAdminPasscode,
+  setCustomInstructorPasscode,
 } from '../lib/siteConfig';
 import type { BackupPayload, BackupSnapshotRecord, SiteConfig } from '../types';
 
@@ -57,13 +60,6 @@ export function AdminBackupTab({
   const [creating, setCreating] = useState(false);
   const [confirmRestoreId, setConfirmRestoreId] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-
-  // Admin passcode update state
-  const [newPass, setNewPass] = useState('');
-  const [confirmPass, setConfirmPass] = useState('');
-  const [usingCustomPass, setUsingCustomPass] = useState(() =>
-    hasCustomAdminPasscode()
-  );
 
   const handleManualBackup = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -110,36 +106,6 @@ export function AdminBackupTab({
     } finally {
       e.target.value = '';
     }
-  };
-
-  const handleChangePasscode = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (newPass.trim().length < 6) {
-      onNotify('A nova senha precisa ter no mínimo 6 caracteres.', 'error');
-      return;
-    }
-    if (newPass !== confirmPass) {
-      onNotify('As senhas digitadas não coincidem.', 'error');
-      return;
-    }
-    try {
-      await setCustomAdminPasscode(newPass);
-      setUsingCustomPass(true);
-      setNewPass('');
-      setConfirmPass('');
-      onNotify('Senha do Painel do Administrador atualizada com segurança.', 'success');
-    } catch (err) {
-      onNotify(
-        err instanceof Error ? err.message : 'Erro ao atualizar a senha.',
-        'error'
-      );
-    }
-  };
-
-  const handleResetPasscode = () => {
-    resetCustomAdminPasscode();
-    setUsingCustomPass(false);
-    onNotify('Senha restaurada ao padrão inicial.', 'success');
   };
 
   return (
@@ -227,54 +193,6 @@ export function AdminBackupTab({
               </button>
             </div>
           </div>
-
-          {/* Password management */}
-          <form
-            onSubmit={(e) => void handleChangePasscode(e)}
-            className="bg-white border border-[#E3E0D8] rounded-xl p-6 space-y-3"
-          >
-            <div className="flex items-center gap-2">
-              <KeyRound className="w-4 h-4 text-[#9A6F1C]" aria-hidden="true" />
-              <h3 className="font-editorial text-lg font-semibold text-[#17201B]">
-                Alterar senha do cadeado
-              </h3>
-            </div>
-            <p className="text-xs text-[#66736C]">
-              Por segurança, recomendamos definir uma senha própria antes de
-              compartilhar o portal.
-            </p>
-            <input
-              type="password"
-              value={newPass}
-              onChange={(e) => setNewPass(e.target.value)}
-              placeholder="Nova senha (mínimo 6 caracteres)"
-              className="w-full px-3.5 py-2 text-sm border border-[#CDC8BC] rounded-lg focus:border-[#1B5E3C] focus:outline-none"
-            />
-            <input
-              type="password"
-              value={confirmPass}
-              onChange={(e) => setConfirmPass(e.target.value)}
-              placeholder="Confirme a nova senha"
-              className="w-full px-3.5 py-2 text-sm border border-[#CDC8BC] rounded-lg focus:border-[#1B5E3C] focus:outline-none"
-            />
-            <div className="flex flex-wrap gap-2">
-              <button
-                type="submit"
-                className="flex-1 py-2 px-4 text-xs font-semibold text-white bg-[#1B5E3C] hover:bg-[#14492E] rounded-lg cursor-pointer"
-              >
-                Atualizar senha
-              </button>
-              {usingCustomPass && (
-                <button
-                  type="button"
-                  onClick={handleResetPasscode}
-                  className="py-2 px-3 text-xs font-medium text-[#46534C] bg-[#F2F0EA] hover:bg-[#E3E0D8] rounded-lg cursor-pointer"
-                >
-                  Usar padrão
-                </button>
-              )}
-            </div>
-          </form>
         </div>
 
         {/* Snapshots History */}
@@ -748,6 +666,220 @@ export function AdminReportsTab({
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+interface AdminSecurityTabProps {
+  onNotify: (msg: string, tone?: 'success' | 'error') => void;
+}
+
+export function AdminSecurityTab({ onNotify }: AdminSecurityTabProps) {
+  // Admin passcode update state
+  const [newAdminPass, setNewAdminPass] = useState('');
+  const [confirmAdminPass, setConfirmAdminPass] = useState('');
+  const [usingCustomAdminPass, setUsingCustomAdminPass] = useState(() =>
+    hasCustomAdminPasscode()
+  );
+
+  // Instructor passcode update state
+  const [newInstructorPass, setNewInstructorPass] = useState('');
+  const [confirmInstructorPass, setConfirmInstructorPass] = useState('');
+  const [usingCustomInstructorPass, setUsingCustomInstructorPass] = useState(
+    () => hasCustomInstructorPasscode()
+  );
+
+  const handleChangeAdminPasscode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newAdminPass.trim().length < 6) {
+      onNotify(
+        'A nova senha do Administrador precisa ter no mínimo 6 caracteres.',
+        'error'
+      );
+      return;
+    }
+    if (newAdminPass !== confirmAdminPass) {
+      onNotify(
+        'As senhas digitadas para o Administrador não coincidem.',
+        'error'
+      );
+      return;
+    }
+    try {
+      await setCustomAdminPasscode(newAdminPass);
+      setUsingCustomAdminPass(true);
+      setNewAdminPass('');
+      setConfirmAdminPass('');
+      onNotify(
+        'Senha do Painel do Administrador atualizada com segurança.',
+        'success'
+      );
+    } catch (err) {
+      onNotify(
+        err instanceof Error
+          ? err.message
+          : 'Erro ao atualizar a senha do Administrador.',
+        'error'
+      );
+    }
+  };
+
+  const handleResetAdminPasscode = () => {
+    resetCustomAdminPasscode();
+    setUsingCustomAdminPass(false);
+    onNotify('Senha do Administrador restaurada ao padrão inicial.', 'success');
+  };
+
+  const handleChangeInstructorPasscode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (newInstructorPass.trim().length < 6) {
+      onNotify(
+        'A nova senha do Instrutor precisa ter no mínimo 6 caracteres.',
+        'error'
+      );
+      return;
+    }
+    if (newInstructorPass !== confirmInstructorPass) {
+      onNotify(
+        'As senhas digitadas para o Instrutor não coincidem.',
+        'error'
+      );
+      return;
+    }
+    try {
+      await setCustomInstructorPasscode(newInstructorPass);
+      setUsingCustomInstructorPass(true);
+      setNewInstructorPass('');
+      setConfirmInstructorPass('');
+      onNotify(
+        'Senha do Painel do Instrutor atualizada com segurança.',
+        'success'
+      );
+    } catch (err) {
+      onNotify(
+        err instanceof Error
+          ? err.message
+          : 'Erro ao atualizar a senha do Instrutor.',
+        'error'
+      );
+    }
+  };
+
+  const handleResetInstructorPasscode = () => {
+    resetCustomInstructorPasscode();
+    setUsingCustomInstructorPass(false);
+    onNotify('Senha do Instrutor restaurada ao padrão inicial.', 'success');
+  };
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h2 className="font-editorial text-2xl font-semibold text-[#17201B]">
+          Segurança e Senhas de Acesso
+        </h2>
+        <p className="text-xs text-[#66736C] mt-1">
+          Gerencie separadamente as senhas do Painel do Administrador e do
+          Painel do Instrutor.
+        </p>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-4xl">
+        {/* Admin password management */}
+        <form
+          onSubmit={(e) => void handleChangeAdminPasscode(e)}
+          className="bg-white border border-[#E3E0D8] rounded-xl p-6 space-y-3"
+        >
+          <div className="flex items-center gap-2">
+            <KeyRound className="w-4 h-4 text-[#9A6F1C]" aria-hidden="true" />
+            <h3 className="font-editorial text-lg font-semibold text-[#17201B]">
+              Alterar senha do Administrador
+            </h3>
+          </div>
+          <p className="text-xs text-[#66736C]">
+            Por segurança, recomendamos definir uma senha própria para o Painel
+            do Administrador antes de compartilhar o portal.
+          </p>
+          <input
+            type="password"
+            value={newAdminPass}
+            onChange={(e) => setNewAdminPass(e.target.value)}
+            placeholder="Nova senha (mínimo 6 caracteres)"
+            className="w-full px-3.5 py-2 text-sm border border-[#CDC8BC] rounded-lg focus:border-[#1B5E3C] focus:outline-none"
+          />
+          <input
+            type="password"
+            value={confirmAdminPass}
+            onChange={(e) => setConfirmAdminPass(e.target.value)}
+            placeholder="Confirme a nova senha"
+            className="w-full px-3.5 py-2 text-sm border border-[#CDC8BC] rounded-lg focus:border-[#1B5E3C] focus:outline-none"
+          />
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="submit"
+              className="flex-1 py-2 px-4 text-xs font-semibold text-white bg-[#1B5E3C] hover:bg-[#14492E] rounded-lg cursor-pointer"
+            >
+              Atualizar senha
+            </button>
+            {usingCustomAdminPass && (
+              <button
+                type="button"
+                onClick={handleResetAdminPasscode}
+                className="py-2 px-3 text-xs font-medium text-[#46534C] bg-[#F2F0EA] hover:bg-[#E3E0D8] rounded-lg cursor-pointer"
+              >
+                Usar padrão
+              </button>
+            )}
+          </div>
+        </form>
+
+        {/* Instructor password management */}
+        <form
+          onSubmit={(e) => void handleChangeInstructorPasscode(e)}
+          className="bg-white border border-[#E3E0D8] rounded-xl p-6 space-y-3"
+        >
+          <div className="flex items-center gap-2">
+            <KeyRound className="w-4 h-4 text-[#9A6F1C]" aria-hidden="true" />
+            <h3 className="font-editorial text-lg font-semibold text-[#17201B]">
+              Alterar senha do Instrutor
+            </h3>
+          </div>
+          <p className="text-xs text-[#66736C]">
+            Por segurança, recomendamos definir uma senha própria para o Painel
+            do Instrutor antes de compartilhar o acesso.
+          </p>
+          <input
+            type="password"
+            value={newInstructorPass}
+            onChange={(e) => setNewInstructorPass(e.target.value)}
+            placeholder="Nova senha (mínimo 6 caracteres)"
+            className="w-full px-3.5 py-2 text-sm border border-[#CDC8BC] rounded-lg focus:border-[#1B5E3C] focus:outline-none"
+          />
+          <input
+            type="password"
+            value={confirmInstructorPass}
+            onChange={(e) => setConfirmInstructorPass(e.target.value)}
+            placeholder="Confirme a nova senha"
+            className="w-full px-3.5 py-2 text-sm border border-[#CDC8BC] rounded-lg focus:border-[#1B5E3C] focus:outline-none"
+          />
+          <div className="flex flex-wrap gap-2">
+            <button
+              type="submit"
+              className="flex-1 py-2 px-4 text-xs font-semibold text-white bg-[#1B5E3C] hover:bg-[#14492E] rounded-lg cursor-pointer"
+            >
+              Atualizar senha
+            </button>
+            {usingCustomInstructorPass && (
+              <button
+                type="button"
+                onClick={handleResetInstructorPasscode}
+                className="py-2 px-3 text-xs font-medium text-[#46534C] bg-[#F2F0EA] hover:bg-[#E3E0D8] rounded-lg cursor-pointer"
+              >
+                Usar padrão
+              </button>
+            )}
+          </div>
+        </form>
+      </div>
     </div>
   );
 }

@@ -30,6 +30,7 @@ import {
   Plus,
   Save,
   Search,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Users,
@@ -73,7 +74,11 @@ import {
   type UserRoleRecord,
   type UserRoleType,
 } from '../types';
-import { AdminBackupTab, AdminReportsTab } from './AdminBackupAndReports';
+import {
+  AdminBackupTab,
+  AdminReportsTab,
+  AdminSecurityTab,
+} from './AdminBackupAndReports';
 import { AdminFooterEditor } from './AdminFooterEditor';
 import { AdminPageStructureEditor } from './AdminPageStructureEditor';
 import type { ActiveView } from './Header';
@@ -90,9 +95,11 @@ type AdminTab =
   | 'quizzes'
   | 'reports'
   | 'backup'
+  | 'security'
   | 'team';
 
 interface AdminPanelProps {
+  mode?: 'admin' | 'instructor';
   user: User | null;
   role: UserRoleType;
   isAdmin: boolean;
@@ -129,6 +136,7 @@ interface AdminPanelProps {
 }
 
 export function AdminPanel({
+  mode = 'admin',
   user,
   role,
   isAdmin,
@@ -163,14 +171,42 @@ export function AdminPanel({
   onRefreshAll,
   onNotify,
 }: AdminPanelProps) {
-  const [tab, setTab] = useState<AdminTab>('structure');
+  const isInstructorMode = mode === 'instructor';
+  const [tab, setTab] = useState<AdminTab>(
+    isInstructorMode ? 'metrics' : 'structure'
+  );
   const [seeding, setSeeding] = useState(false);
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [exitConfirmOpen, setExitConfirmOpen] = useState(false);
   const [expandedAttemptId, setExpandedAttemptId] = useState<string | null>(
     null
   );
+  const [cloudBannerDismissed, setCloudBannerDismissed] = useState<boolean>(
+    () => {
+      try {
+        return sessionStorage.getItem('jeb2027_hide_cloud_banner') === '1';
+      } catch {
+        return false;
+      }
+    }
+  );
+  const isEmbeddedPreview = useMemo(() => {
+    try {
+      return window.self !== window.top;
+    } catch {
+      return true;
+    }
+  }, []);
   const panelRef = useRef<HTMLElement | null>(null);
+
+  const handleDismissCloudBanner = () => {
+    setCloudBannerDismissed(true);
+    try {
+      sessionStorage.setItem('jeb2027_hide_cloud_banner', '1');
+    } catch {
+      // Ignore storage restrictions
+    }
+  };
 
   useEffect(() => {
     const onFsChange = () => {
@@ -197,7 +233,7 @@ export function AdminPanel({
   };
 
   const handleRequestExit = () => {
-    if (hasUnsavedChanges) {
+    if (!isInstructorMode && hasUnsavedChanges) {
       setExitConfirmOpen(true);
       return;
     }
@@ -830,41 +866,61 @@ export function AdminPanel({
             <div>
               <p className="text-xs text-[#66736C] flex flex-wrap items-center gap-2 mb-1">
                 <span className="font-semibold uppercase tracking-wider text-[#9A6F1C]">
-                  Painel do Administrador
+                  {isInstructorMode ? 'Painel do Instrutor' : 'Painel do Administrador'}
                 </span>
                 <span aria-hidden="true">·</span>
                 <span>
-                  {isStaff
-                    ? role === 'administrador'
+                  {isStaff ? (
+                    isAdmin && !isInstructorMode
                       ? 'Administrador (Nuvem)'
                       : 'Instrutor (Nuvem)'
-                    : 'Modo Local'}
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5">
+                      <span>Modo Local</span>
+                      {cloudBannerDismissed && (
+                        <button
+                          type="button"
+                          disabled={authSigningIn}
+                          onClick={() => void onSignIn()}
+                          className="text-[#9A6F1C] underline font-medium hover:text-[#7c5814] disabled:opacity-60 cursor-pointer"
+                        >
+                          {authSigningIn ? 'Conectando…' : 'Conectar Google'}
+                        </button>
+                      )}
+                    </span>
+                  )}
                 </span>
-                <span aria-hidden="true">·</span>
-                <span
-                  className={
-                    hasUnsavedChanges
-                      ? 'font-semibold text-[#9A6F1C]'
-                      : 'text-[#1B5E3C]'
-                  }
-                >
-                  {hasUnsavedChanges
-                    ? 'Alterações pendentes'
-                    : lastSavedAtIso
-                    ? `Salvo às ${new Date(lastSavedAtIso).toLocaleTimeString(
-                        'pt-BR',
-                        { hour: '2-digit', minute: '2-digit', second: '2-digit' }
-                      )}`
-                    : 'Tudo salvo'}
-                </span>
+                {!isInstructorMode && (
+                  <>
+                    <span aria-hidden="true">·</span>
+                    <span
+                      className={
+                        hasUnsavedChanges
+                          ? 'font-semibold text-[#9A6F1C]'
+                          : 'text-[#1B5E3C]'
+                      }
+                    >
+                      {hasUnsavedChanges
+                        ? 'Alterações pendentes'
+                        : lastSavedAtIso
+                        ? `Salvo às ${new Date(lastSavedAtIso).toLocaleTimeString(
+                            'pt-BR',
+                            { hour: '2-digit', minute: '2-digit', second: '2-digit' }
+                          )}`
+                        : 'Tudo salvo'}
+                    </span>
+                  </>
+                )}
               </p>
               <h1 className="font-editorial text-2xl sm:text-3xl font-semibold text-[#17201B]">
-                Gestão da Jornada 2027
+                {isInstructorMode
+                  ? 'Acompanhamento de Turmas e Conteúdos'
+                  : 'Gestão da Jornada 2027'}
               </h1>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {(courses.length === 0 || hasDemoCourses) && isStaff && (
+              {!isInstructorMode && (courses.length === 0 || hasDemoCourses) && isStaff && (
                 <button
                   type="button"
                   disabled={seeding}
@@ -894,15 +950,17 @@ export function AdminPanel({
                 )}
               </button>
 
-              <button
-                type="button"
-                disabled={savingAll}
-                onClick={() => void onSaveAll()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#1B5E3C] hover:bg-[#14492E] disabled:opacity-60 rounded-lg cursor-pointer whitespace-nowrap"
-              >
-                <Save className="w-4 h-4" aria-hidden="true" />
-                <span>{savingAll ? 'Salvando…' : 'SALVAR'}</span>
-              </button>
+              {!isInstructorMode && (
+                <button
+                  type="button"
+                  disabled={savingAll}
+                  onClick={() => void onSaveAll()}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 text-xs sm:text-sm font-semibold text-white bg-[#1B5E3C] hover:bg-[#14492E] disabled:opacity-60 rounded-lg cursor-pointer whitespace-nowrap"
+                >
+                  <Save className="w-4 h-4" aria-hidden="true" />
+                  <span>{savingAll ? 'Salvando…' : 'SALVAR'}</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -915,11 +973,11 @@ export function AdminPanel({
             </div>
           </div>
 
-          {!isStaff && (
+          {!isStaff && (!cloudBannerDismissed || Boolean(user) || Boolean(authError)) && (
             <div className="mt-3 space-y-2">
               <div className="px-4 py-2.5 bg-[#FAF4E6] border border-[#E5C170]/60 rounded-lg flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-[#46534C]">
-                <span className="flex items-center gap-2">
-                  <Cloud className="w-4 h-4 text-[#9A6F1C] shrink-0" aria-hidden="true" />
+                <span className="flex items-start sm:items-center gap-2">
+                  <Cloud className="w-4 h-4 text-[#9A6F1C] shrink-0 mt-0.5 sm:mt-0" aria-hidden="true" />
                   {user ? (
                     <span>
                       Você está conectado como{' '}
@@ -928,27 +986,49 @@ export function AdminPanel({
                       conta oficial (<strong className="text-[#17201B]">portal.estudobiblico2027@gmail.com</strong>)
                       ou peça liberação na aba Equipe para sincronizar com a nuvem.
                     </span>
+                  ) : isEmbeddedPreview ? (
+                    <span>
+                      Edições da página e backups locais estão liberados. O login
+                      do Google AI Studio é separado do login do portal (e a
+                      prévia pode limpar a sessão ao recarregar). Clique em{' '}
+                      <strong className="text-[#17201B]">Conectar Google</strong>{' '}
+                      para sincronizar agora ou acesse o site oficial direto em
+                      uma aba do navegador para manter conectado.
+                    </span>
                   ) : (
                     <span>
                       Edições da página e backups locais estão liberados. Conecte a
-                      conta Google da equipe (basta conectar uma vez por navegador e
-                      endereço) para sincronizar com a nuvem e gerenciar inscrições,
-                      dúvidas e avaliações em todos os dispositivos.
+                      conta Google oficial (<strong className="text-[#17201B]">portal.estudobiblico2027@gmail.com</strong>)
+                      para sincronizar com a nuvem e gerenciar inscrições, dúvidas
+                      e avaliações em todos os dispositivos.
                     </span>
                   )}
                 </span>
-                <button
-                  type="button"
-                  disabled={authSigningIn}
-                  onClick={() => void onSignIn()}
-                  className="px-3 py-1.5 font-semibold text-[#0E281C] bg-[#D4A94E] hover:bg-[#E0B962] disabled:opacity-60 rounded-md whitespace-nowrap shrink-0 cursor-pointer"
-                >
-                  {authSigningIn
-                    ? 'Conectando…'
-                    : user
-                    ? 'Trocar conta Google'
-                    : 'Conectar Google'}
-                </button>
+                <div className="flex items-center gap-2 shrink-0 self-end sm:self-center">
+                  <button
+                    type="button"
+                    disabled={authSigningIn}
+                    onClick={() => void onSignIn()}
+                    className="px-3 py-1.5 font-semibold text-[#0E281C] bg-[#D4A94E] hover:bg-[#E0B962] disabled:opacity-60 rounded-md whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    {authSigningIn
+                      ? 'Conectando…'
+                      : user
+                      ? 'Trocar conta Google'
+                      : 'Conectar Google'}
+                  </button>
+                  {!user && (
+                    <button
+                      type="button"
+                      onClick={handleDismissCloudBanner}
+                      aria-label="Ocultar aviso nesta sessão"
+                      title="Ocultar aviso nesta sessão"
+                      className="p-1.5 text-[#66736C] hover:text-[#17201B] hover:bg-[#E5C170]/25 rounded-md transition-colors cursor-pointer"
+                    >
+                      <X className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
               </div>
               {authError && (
                 <div
@@ -965,23 +1045,27 @@ export function AdminPanel({
         {/* Tabs */}
         <div className="mb-8 overflow-x-auto pb-1">
           <div className="inline-flex items-center gap-1 p-1 bg-[#F2F0EA] border border-[#E3E0D8] rounded-lg min-w-max">
-            {(
-              [
-                { id: 'structure', label: 'Estrutura da Página', icon: LayoutTemplate },
-                { id: 'footer', label: 'Rodapé', icon: PanelBottom },
-                { id: 'metrics', label: 'Indicadores', icon: LayoutDashboard },
-                { id: 'courses', label: 'Cursos', icon: BookOpen },
-                { id: 'registrations', label: 'Inscrições', icon: Users },
-                { id: 'mural', label: 'Mural', icon: Pin },
-                { id: 'pdfs', label: 'Biblioteca PDF', icon: FileText },
-                { id: 'doubts', label: 'Dúvidas', icon: MessageSquare },
-                { id: 'quizzes', label: 'Avaliações', icon: HelpCircle },
-                { id: 'reports', label: 'Relatórios', icon: FileSpreadsheet },
-                { id: 'backup', label: 'Backup', icon: DatabaseBackup },
-                ...(isAdmin
-                  ? ([{ id: 'team', label: 'Equipe', icon: CheckCircle2 }] as const)
-                  : []),
-              ] as const
+            {(isInstructorMode
+              ? ([
+                  { id: 'metrics', label: 'Indicadores', icon: LayoutDashboard },
+                  { id: 'courses', label: 'Cursos', icon: BookOpen },
+                  { id: 'registrations', label: 'Inscrições', icon: Users },
+                  { id: 'mural', label: 'Mural', icon: Pin },
+                  { id: 'pdfs', label: 'Biblioteca PDF', icon: FileText },
+                  { id: 'doubts', label: 'Dúvidas', icon: MessageSquare },
+                  { id: 'quizzes', label: 'Avaliações', icon: HelpCircle },
+                ] as const)
+              : ([
+                  { id: 'structure', label: 'Estrutura da Página', icon: LayoutTemplate },
+                  { id: 'footer', label: 'Rodapé', icon: PanelBottom },
+                  { id: 'metrics', label: 'Indicadores', icon: LayoutDashboard },
+                  { id: 'reports', label: 'Relatórios', icon: FileSpreadsheet },
+                  { id: 'backup', label: 'Backup', icon: DatabaseBackup },
+                  { id: 'security', label: 'Segurança', icon: ShieldCheck },
+                  ...(isAdmin
+                    ? ([{ id: 'team', label: 'Equipe', icon: CheckCircle2 }] as const)
+                    : []),
+                ] as const)
             ).map((item) => {
               const Icon = item.icon;
               return (
@@ -1004,7 +1088,7 @@ export function AdminPanel({
         </div>
 
         {/* ─── Tab: Estrutura da Página (ONE PAGE Editor) ─── */}
-        {tab === 'structure' && (
+        {!isInstructorMode && tab === 'structure' && (
           <AdminPageStructureEditor
             siteConfig={siteConfig}
             onChange={onSiteConfigChange}
@@ -1013,7 +1097,7 @@ export function AdminPanel({
         )}
 
         {/* ─── Tab: Rodapé (100% Editável) ─── */}
-        {tab === 'footer' && (
+        {!isInstructorMode && tab === 'footer' && (
           <AdminFooterEditor
             siteConfig={siteConfig}
             onChange={onSiteConfigChange}
@@ -1022,7 +1106,7 @@ export function AdminPanel({
         )}
 
         {/* ─── Tab: Relatórios (.XLS e PDF personalizado) ─── */}
-        {tab === 'reports' && (
+        {!isInstructorMode && tab === 'reports' && (
           <AdminReportsTab
             dataset={reportDataset}
             siteConfig={siteConfig}
@@ -1034,7 +1118,7 @@ export function AdminPanel({
         )}
 
         {/* ─── Tab: Backup (Tempo Real + Manual) ─── */}
-        {tab === 'backup' && (
+        {!isInstructorMode && tab === 'backup' && (
           <AdminBackupTab
             backups={backups}
             lastAutoBackupAt={lastAutoBackupAtIso}
@@ -1046,6 +1130,11 @@ export function AdminPanel({
             onImportBackupPayload={onImportBackupPayload}
             onNotify={onNotify}
           />
+        )}
+
+        {/* ─── Tab: Segurança (Senhas de Acesso) ─── */}
+        {!isInstructorMode && tab === 'security' && (
+          <AdminSecurityTab onNotify={onNotify} />
         )}
 
       {/* ─── Tab: Indicadores de Sucesso (PRD Section 8) ─── */}
@@ -1128,7 +1217,7 @@ export function AdminPanel({
       )}
 
       {/* ─── Tab: Cursos ─── */}
-      {tab === 'courses' && (
+      {isInstructorMode && tab === 'courses' && (
         <div className="space-y-6">
           {(courses.length === 0 || hasDemoCourses) && (
             <div className="bg-[#FAF4E6] border border-[#E5C170]/70 rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1140,7 +1229,7 @@ export function AdminPanel({
                   Enquanto os cursos não forem publicados na nuvem, as inscrições dos alunos ficam salvas apenas no navegador onde foram feitas e não aparecem em outros dispositivos.
                 </p>
               </div>
-              {isStaff && (
+              {!isInstructorMode && isStaff && (
                 <button
                   type="button"
                   disabled={seeding}
@@ -1218,7 +1307,7 @@ export function AdminPanel({
       )}
 
       {/* ─── Tab: Inscrições & CSV ─── */}
-      {tab === 'registrations' && (
+      {isInstructorMode && tab === 'registrations' && (
         <div className="space-y-5">
           {(hasDemoCourses || usingSimulatedRegistrations) && (
             <div className="bg-[#FAF4E6] border border-[#E5C170]/70 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs sm:text-sm text-[#46534C]">
@@ -1234,7 +1323,7 @@ export function AdminPanel({
                     : 'Os nomes abaixo são apenas ilustrativos. Assim que o primeiro aluno concluir uma inscrição real, esta lista será substituída automaticamente.'}
                 </p>
               </div>
-              {hasDemoCourses && isStaff && (
+              {!isInstructorMode && hasDemoCourses && isStaff && (
                 <button
                   type="button"
                   disabled={seeding}
@@ -1376,7 +1465,7 @@ export function AdminPanel({
       )}
 
       {/* ─── Tab: Mural ─── */}
-      {tab === 'mural' && (
+      {isInstructorMode && tab === 'mural' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
           <form
             onSubmit={(e) => void handleCreateAnnouncement(e)}
@@ -1507,7 +1596,7 @@ export function AdminPanel({
       )}
 
       {/* ─── Tab: Biblioteca PDF ─── */}
-      {tab === 'pdfs' && (
+      {isInstructorMode && tab === 'pdfs' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
           <form
             onSubmit={(e) => void handleCreateMaterial(e)}
@@ -1693,7 +1782,7 @@ export function AdminPanel({
       )}
 
       {/* ─── Tab: Responder Dúvidas ─── */}
-      {tab === 'doubts' && (
+      {isInstructorMode && tab === 'doubts' && (
         <div className="space-y-5">
           <div className="inline-flex flex-wrap gap-1 p-1 bg-[#F2F0EA] border border-[#E3E0D8] rounded-lg">
             {(['all', 'Pendente', 'Em análise', 'Respondida'] as const).map(
@@ -1792,7 +1881,7 @@ export function AdminPanel({
       )}
 
       {/* ─── Tab: Avaliações e Resultados ─── */}
-      {tab === 'quizzes' && (
+      {isInstructorMode && tab === 'quizzes' && (
         <div className="space-y-8">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
             <form
@@ -2132,7 +2221,7 @@ export function AdminPanel({
       )}
 
       {/* ─── Tab: Equipe e Perfis (Admin Only) ─── */}
-      {tab === 'team' && isAdmin && (
+      {!isInstructorMode && tab === 'team' && isAdmin && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
           <div className="lg:col-span-5 bg-white border border-[#E3E0D8] rounded-xl p-6 space-y-4 self-start">
             <h2 className="font-editorial text-2xl font-semibold text-[#17201B]">

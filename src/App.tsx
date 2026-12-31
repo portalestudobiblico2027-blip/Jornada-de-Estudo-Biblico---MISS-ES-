@@ -155,8 +155,9 @@ function PortalShell() {
   const [activeQuizzes, setActiveQuizzes] = useState<Quiz[]>([]);
   const [myAttempts, setMyAttempts] = useState<QuizAttempt[]>([]);
 
-  // Admin password gate state (kept strictly in memory — locks on refresh or SAIR)
+  // Restricted panel password gate state (kept strictly in memory — locks on refresh or SAIR)
   const [adminUnlocked, setAdminUnlocked] = useState(false);
+  const [instructorUnlocked, setInstructorUnlocked] = useState(false);
   const [adminGateOpen, setAdminGateOpen] = useState(false);
 
   // Editable ONE PAGE structure & real-time backup state
@@ -1132,6 +1133,10 @@ function PortalShell() {
       setAdminGateOpen(true);
       return;
     }
+    if (view === 'instructor' && !instructorUnlocked) {
+      setAdminGateOpen(true);
+      return;
+    }
     setActiveView(view);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -1141,6 +1146,13 @@ function PortalShell() {
     setActiveView('public');
     window.scrollTo({ top: 0, behavior: 'smooth' });
     notify('Você saiu do Painel do Administrador.', 'success');
+  };
+
+  const handleExitInstructor = () => {
+    setInstructorUnlocked(false);
+    setActiveView('public');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    notify('Você saiu do Painel do Instrutor.', 'success');
   };
 
   return (
@@ -1192,6 +1204,8 @@ function PortalShell() {
           />
         ) : activeView === 'admin' && adminUnlocked ? (
           <AdminPanel
+            key="admin"
+            mode="admin"
             user={user}
             role={role}
             isAdmin={isAdmin}
@@ -1219,6 +1233,44 @@ function PortalShell() {
             onDeleteBackup={handleDeleteBackup}
             onImportBackupPayload={handleImportBackupPayload}
             onExitAdmin={handleExitAdmin}
+            onSignIn={handleSignIn}
+            authSigningIn={authSigningIn}
+            authError={authError}
+            onNavigateView={handleRequestNavigateView}
+            onRefreshAll={refreshAll}
+            onNotify={notify}
+          />
+        ) : activeView === 'instructor' && instructorUnlocked ? (
+          <AdminPanel
+            key="instructor"
+            mode="instructor"
+            user={user}
+            role={role}
+            isAdmin={isAdmin}
+            isStaff={isStaff}
+            siteConfig={siteConfig}
+            hasUnsavedChanges={false}
+            savingAll={false}
+            lastSavedAtIso={null}
+            lastAutoBackupAtIso={null}
+            backups={[]}
+            courses={effectiveCourses}
+            registrations={effectiveAdminRegistrations}
+            usingSimulatedRegistrations={allRegistrations.length === 0}
+            announcements={effectiveAnnouncements}
+            materials={effectiveMaterials}
+            doubts={effectiveAdminDoubts}
+            quizzes={effectiveAdminQuizzes}
+            attempts={effectiveAdminAttempts}
+            usersList={[]}
+            rolesList={[]}
+            onSiteConfigChange={() => {}}
+            onSaveAll={async () => {}}
+            onCreateManualBackup={async () => {}}
+            onRestoreBackup={async () => {}}
+            onDeleteBackup={async () => {}}
+            onImportBackupPayload={async () => {}}
+            onExitAdmin={handleExitInstructor}
             onSignIn={handleSignIn}
             authSigningIn={authSigningIn}
             authError={authError}
@@ -1270,12 +1322,21 @@ function PortalShell() {
       <AdminAccessModal
         open={adminGateOpen}
         onClose={() => setAdminGateOpen(false)}
-        onUnlocked={() => {
+        onUnlocked={(panelRole) => {
           setAdminGateOpen(false);
-          setAdminUnlocked(true);
-          setActiveView('admin');
-          window.scrollTo({ top: 0, behavior: 'smooth' });
-          notify('Painel do Administrador desbloqueado.', 'success');
+          if (panelRole === 'instructor') {
+            setAdminUnlocked(false);
+            setInstructorUnlocked(true);
+            setActiveView('instructor');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+            notify('Painel do Instrutor desbloqueado.', 'success');
+          } else {
+            setInstructorUnlocked(false);
+            setAdminUnlocked(true);
+            setActiveView('admin');
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+            notify('Painel do Administrador desbloqueado.', 'success');
+          }
         }}
       />
 

@@ -26,7 +26,6 @@ import {
   RefreshCw,
   Search,
   Send,
-  Shield,
   Trash2,
   X,
 } from 'lucide-react';
@@ -565,16 +564,6 @@ export function StudentArea({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {isStaff && (
-            <button
-              type="button"
-              onClick={() => onNavigateView('admin')}
-              className="inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium text-white bg-[#1B5E3C] hover:bg-[#14492E] rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Shield className="w-4 h-4" aria-hidden="true" />
-              <span>Painel Administrativo</span>
-            </button>
-          )}
           <button
             type="button"
             onClick={() => onNavigateView('guide')}

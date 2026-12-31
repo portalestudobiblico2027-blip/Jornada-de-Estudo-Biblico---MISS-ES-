@@ -1,11 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Eye, EyeOff, Lock, X } from 'lucide-react';
-import { verifyAdminPasscode } from '../lib/siteConfig';
+import {
+  verifyAccessPasscode,
+  type RestrictedPanelRole,
+} from '../lib/siteConfig';
 
 interface AdminAccessModalProps {
   open: boolean;
   onClose: () => void;
-  onUnlocked: () => void;
+  onUnlocked: (panelRole: RestrictedPanelRole) => void;
 }
 
 const MAX_ATTEMPTS = 5;
@@ -53,12 +56,12 @@ export function AdminAccessModal({
 
     setChecking(true);
     try {
-      const ok = await verifyAdminPasscode(password);
-      if (ok) {
+      const panelRole = await verifyAccessPasscode(password);
+      if (panelRole) {
         setAttempts(0);
         setLockedUntil(0);
         setPassword('');
-        onUnlocked();
+        onUnlocked(panelRole);
         return;
       }
 
@@ -117,8 +120,8 @@ export function AdminAccessModal({
 
         <form onSubmit={(e) => void handleSubmit(e)} className="p-6 space-y-4">
           <p className="text-xs leading-relaxed text-[#46534C]">
-            Informe a senha do administrador para abrir o Painel do
-            Administrador da plataforma.
+            Informe sua senha de acesso para entrar no Painel do Instrutor da
+            plataforma.
           </p>
 
           <div>
